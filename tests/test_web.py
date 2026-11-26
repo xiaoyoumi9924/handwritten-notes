@@ -1,6 +1,8 @@
 import unittest
 from dataclasses import asdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from markdown_to_handwrite.config import ReportConfig, config_from_dict
 from markdown_to_handwrite.web import STATIC_ROOT, RenderService, INTERNAL_CONFIG_PATHS, _config_paths, build_bootstrap, schema_paths, validate_config
@@ -17,6 +19,41 @@ class WebConfigTests(unittest.TestCase):
         self.assertTrue(bootstrap["sections"])
         self.assertTrue(bootstrap["assets"]["fonts"])
         self.assertTrue(bootstrap["examples"])
+
+    def test_local_font_presets_use_their_files_and_restore_formal_settings(self):
+        with TemporaryDirectory() as temporary, patch('markdown_to_handwrite.web.LOCAL_FONT_DIR', Path(temporary)):
+            presets = build_bootstrap()['presets']
+            for name in ('moxu', 'yunyan', 'liguofu'):
+                self.assertNotIn(name, presets)
+            files = {'yunyan': '云烟体.ttf', 'liguofu': '李国夫手写体.ttf'}
+            for filename in files.values():
+                (Path(temporary) / filename).touch()
+            bootstrap = build_bootstrap()
+            presets = bootstrap['presets']
+            for name, filename in files.items():
+                path = str((Path(temporary) / filename).resolve())
+                values = presets[name]
+                self.assertEqual(values['handwriting.font_path'], path)
+                self.assertIsNone(values['handwriting.latin_font_path'])
+                self.assertIsNone(values['handwriting.math_font_path'])
+                self.assertTrue(values['handwriting.math_match_body_ink'])
+                self.assertTrue(values['handwriting.math_wrap_long'])
+                self.assertTrue(values['handwriting.math_straight_equals'])
+                self.assertTrue(values['handwriting.math_handwritten_greek'])
+                self.assertEqual(values['handwriting.math_font_pt'], 18.0)
+                self.assertEqual(values['handwriting.math_inline_scale'], 1.02)
+                self.assertTrue(values['handwriting.math_display_left_aligned'])
+                self.assertFalse(values['handwriting.sdt_trajectory_enabled'])
+                self.assertIn({'label': filename, 'value': path}, bootstrap['assets']['fonts'])
+            self.assertIsNone(presets['formal']['handwriting.font_path'])
+            self.assertTrue(presets['formal']['handwriting.sdt_trajectory_enabled'])
+            self.assertTrue(presets['formal']['handwriting.prefer_handright'])
+            self.assertFalse(presets['formal']['handwriting.math_straight_equals'])
+            self.assertFalse(presets['formal']['handwriting.math_handwritten_greek'])
+        html = (STATIC_ROOT / 'index.html').read_text(encoding='utf-8')
+        self.assertNotIn('data-font-option="moxu"', html)
+        self.assertIn('data-font-option="yunyan"', html)
+        self.assertIn('data-font-option="liguofu"', html)
 
     def test_webui_exposes_formula_warnings_png_export_and_draft_autosave(self):
         html = (STATIC_ROOT / "index.html").read_text(encoding="utf-8")

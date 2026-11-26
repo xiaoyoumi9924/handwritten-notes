@@ -13,6 +13,7 @@ of Handwritten Report unless otherwise stated.
 | `background/提取的红线纸.png`, `background/提取的绿线纸.png` | Project background assets | Respective asset licenses | Project owner confirmed permission for public distribution |
 | Other `background/*` | Respective authors | Respective asset licenses | Verify before distribution |
 | `src/markdown_to_handwrite/assets/NotoSansSC.ttf` | [Google Fonts Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) | SIL Open Font License 1.1 | Permitted with `src/markdown_to_handwrite/assets/OFL-NotoSansSC.txt` |
+| `src/markdown_to_handwrite/assets/STIXTwoMath-Regular.ttf` | [Google Fonts STIX Two Math](https://github.com/google/fonts/tree/main/ofl/stixtwomath) | SIL Open Font License 1.1 | Permitted with `src/markdown_to_handwrite/assets/OFL-STIXTwoMath.txt` |
 | `src/markdown_to_handwrite/vendor/isnet.py` | xuebinqin/DIS, blob `8be74bb03954496e6cb8af6e1c8e1cd2c0bbb80c`; unused torchvision import removed | Apache-2.0 | Preserve `vendor/LICENSE-DIS.txt` and attribution |
 | `models/handwriting/isnet5.pth` (optional, not committed) | Inoob/HandwritingEraser on Hugging Face | Model repository declares Apache-2.0; model card has no training details | Local trial only; preserve source and declared license when packaging separately |
 

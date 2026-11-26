@@ -37,6 +37,8 @@ from .scanner import MAX_SCAN_BYTES, ScanService, validate_scan_id
 
 STATIC_ROOT = Path(__file__).resolve().parent / "webui"
 OUTPUT_ROOT = PROJECT_ROOT / "output" / "webui"
+LOCAL_FONT_DIR = Path.home() / "妙笔工坊" / "fonts"
+LOCAL_FONT_PRESETS = {"yunyan": "云烟体.ttf", "liguofu": "李国夫手写体.ttf"}
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_DOCX_BYTES = 5 * 1024 * 1024
 MAX_SCAN_REQUEST_BYTES = (MAX_SCAN_BYTES * 4 // 3) + (256 * 1024)
@@ -358,11 +360,11 @@ def _config_paths(value: Any, prefix: str = "") -> set[str]:
 
 # 内部笔迹配置保留给本地配置使用，不单独显示在侧栏。
 INTERNAL_CONFIG_PATHS = frozenset({
-    "handwriting.reference_glyph_path", "handwriting.uniform_ink_enabled",
-    "handwriting.reference_preserve_stroke_weight", "handwriting.math_inline_scale",
+    "handwriting.reference_glyph_path", "handwriting.reference_glyph_overrides_path", "handwriting.reference_override_weight_match", "handwriting.uniform_ink_enabled",
+    "handwriting.reference_preserve_stroke_weight", "handwriting.reference_punctuation_font", "handwriting.reference_rotation_sigma_deg", "handwriting.reference_scale_sigma_ratio", "handwriting.reference_glyph_exclude", "handwriting.reference_latin_f_outline", "handwriting.math_inline_scale",
     "handwriting.math_stroke_weight_scale", "handwriting.math_display_left_aligned",
     "handwriting.math_wrap_long", "handwriting.math_character_rotation_deg",
-    "handwriting.math_match_body_ink",
+    "handwriting.math_match_body_ink", "handwriting.math_straight_equals", "handwriting.math_handwritten_greek",
     "handwriting.natural_one", "handwriting.handwritten_quotes",
     "handwriting.handwritten_punctuation", "handwriting.preserve_chinese_punctuation",
     "handwriting.handwritten_digit_one", "handwriting.latin_word_corrections", "handwriting.uniform_table_ink", "handwriting.legible_decimal_point",
@@ -376,7 +378,8 @@ def schema_paths() -> set[str]:
 def available_assets() -> dict[str, list[dict[str, str]]]:
     fonts = []
     seen_fonts: set[Path] = set()
-    for root, directory in ((Path.cwd(), Path.cwd() / "font"), (PROJECT_ROOT, PROJECT_ROOT / "font")):
+    for root, directory in ((Path.cwd(), Path.cwd() / "font"), (PROJECT_ROOT, PROJECT_ROOT / "font"),
+                            (PROJECT_ROOT, LOCAL_FONT_DIR)):
         if not directory.is_dir():
             continue
         for path in sorted(directory.glob("*")):
@@ -526,6 +529,47 @@ def _font_presets() -> dict[str, dict[str, Any]]:
             if name != preset_name:
                 for key in fields:
                     preset.setdefault(key, getattr(_DEFAULT_HANDWRITING, key.split(".", 1)[1]))
+    outline_fields = {
+        "font_path": None,
+        "latin_font_path": None,
+        "math_font_path": None,
+        "math_font_pt": 18.0,
+        "math_inline_scale": 1.02,
+        "math_match_body_ink": True,
+        "math_wrap_long": True,
+        "math_straight_equals": True,
+        "math_handwritten_greek": True,
+        "math_display_left_aligned": True,
+        "math_jitter_scale": 0.42,
+        "math_rule_tilt_ratio": 0.07,
+        "math_rule_wobble_ratio": 0.035,
+        "math_rule_jitter_ratio": 0.035,
+        "latin_upright_correction_deg": 0.0,
+        "sdt_trajectory_enabled": False,
+        "sdt_trajectory_path": None,
+        "reference_glyph_path": None,
+        "reference_glyph_overrides_path": None,
+        "reference_override_weight_match": False,
+        "uniform_ink_enabled": False,
+        "handwritten_digit_one": False,
+        "handwritten_punctuation": False,
+        "preserve_chinese_punctuation": True,
+        "correction_probability": 0.0,
+        "position_disorder": 0.0,
+        "prefer_handright": False,
+    }
+    for name, filename in LOCAL_FONT_PRESETS.items():
+        path = LOCAL_FONT_DIR / filename
+        if not path.is_file():
+            continue
+        for preset in presets.values():
+            for key in outline_fields:
+                preset.setdefault(f"handwriting.{key}", getattr(_DEFAULT_HANDWRITING, key))
+        presets[name] = {
+            **presets["formal"],
+            **{f"handwriting.{key}": value for key, value in outline_fields.items()},
+            "handwriting.font_path": str(path.resolve()),
+        }
     return presets
 
 

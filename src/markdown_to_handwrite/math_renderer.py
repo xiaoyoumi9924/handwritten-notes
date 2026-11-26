@@ -188,10 +188,39 @@ GRID_ENVIRONMENTS = {
     "vmatrix": ("|", "|"),
     "Vmatrix": ("||", "||"),
     "cases": ("{", ""),
+    "array": ("", ""),
+    "aligned": ("", ""),
+    "align": ("", ""),
+    "align*": ("", ""),
 }
 INTEGRAL_SYMBOLS = {"∫", "∬", "∭", "∮"}
 LIMIT_OPERATOR_SYMBOLS = INTEGRAL_SYMBOLS | {"∑", "∏"}
 LIMIT_OPERATOR_NAMES = {"lim", "max", "min", "sup", "inf"}
+
+# Coordinates are in em units relative to the baseline. Each stroke starts
+# at a point followed by cubic Bézier segments (two handles and an endpoint).
+GREEK_PEN_STROKES = {
+    "α": (
+        ((0.37, -0.25), (
+            ((0.30, -0.47), (0.20, -0.49), (0.10, -0.36)),
+            ((-0.01, -0.20), (0.01, -0.02), (0.13, -0.025)),
+            ((0.24, -0.03), (0.34, -0.21), (0.40, -0.34)),
+        )),
+        ((0.45, -0.46), (
+            ((0.42, -0.35), (0.35, -0.20), (0.36, -0.11)),
+            ((0.36, -0.005), (0.44, 0.026), (0.52, -0.06)),
+        )),
+    ),
+    "β": (
+        ((0.06, 0.21), (
+            ((0.10, 0.00), (0.15, -0.33), (0.21, -0.52)),
+            ((0.25, -0.66), (0.36, -0.72), (0.41, -0.63)),
+            ((0.48, -0.52), (0.35, -0.39), (0.24, -0.35)),
+            ((0.35, -0.42), (0.51, -0.37), (0.49, -0.21)),
+            ((0.48, -0.04), (0.29, 0.04), (0.19, -0.06)),
+        )),
+    ),
+}
 
 
 class LatexRenderError(ValueError):
@@ -276,6 +305,8 @@ class MatrixNode:
     rows: list[list["MathNode"]]
     left: str = ""
     right: str = ""
+    alignment: str = ""
+    full_size: bool = False
 
 
 MathNode = TextNode | OperatorNameNode | SpaceNode | IgnoreNode | StyleNode | GeneratedSymbolNode | RowNode | FractionNode | RootNode | ScriptNode | LimitsNode | AccentNode | BinomialNode | MatrixNode
@@ -447,7 +478,7 @@ class LatexMathParser:
             if self.index < len(self.source) and self.source[self.index] == "[":
                 index = LatexMathParser(self._read_bracketed()).parse()
             return RootNode(self._parse_argument(), index)
-        if command in {"bar", "overline", "underline", "vec", "hat", "widehat", "tilde", "widetilde", "dot", "ddot"}:
+        if command in {"boxed", "bar", "overline", "underline", "vec", "hat", "widehat", "tilde", "widetilde", "dot", "ddot"}:
             return AccentNode(self._parse_argument(), command)
         if command in {"overrightarrow", "overleftarrow", "overleftrightarrow"}:
             return AccentNode(self._parse_argument(), "vec")
@@ -461,14 +492,22 @@ class LatexMathParser:
             environment = self._read_group_text()
             if environment not in GRID_ENVIRONMENTS:
                 raise LatexRenderError(f"Unsupported environment: {environment}")
-            end_marker = rf"\end{{{environment}}}"
-            end = self.source.find(end_marker, self.index)
-            if end < 0:
-                raise LatexRenderError(f"Missing {end_marker}.")
-            body = self.source[self.index:end]
-            self.index = end + len(end_marker)
+            alignment = ""
+            if environment == "array":
+                alignment = "".join(self._read_group_text().split())
+                if not re.fullmatch(r"[lcr]+", alignment):
+                    raise LatexRenderError(r"\begin{array} requires l, c, or r column alignments.")
+            start = self.index
+            end = self._read_environment_end(environment)
+            rows = _parse_grid_body(self.source[start:end])
+            aligned = environment.rstrip("*") in {"aligned", "align"}
+            if aligned:
+                columns = max(map(len, rows), default=0)
+                alignment = ("rl" * columns)[:columns]
+            elif alignment and any(len(row) > len(alignment) for row in rows):
+                raise LatexRenderError("Array row has more cells than declared columns.")
             left, right = GRID_ENVIRONMENTS[environment]
-            return MatrixNode(_parse_grid_body(body), left, right)
+            return MatrixNode(rows, left, right, alignment, full_size=aligned)
         if command in {"limits", "nolimits", "displaylimits"}:
             return IgnoreNode(command)
         if command in {"displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle"}:
@@ -532,6 +571,21 @@ class LatexMathParser:
             raise LatexRenderError("Missing closing brace.")
         self.index = end + 1
         return self.source[start:end]
+
+    def _read_environment_end(self, environment: str) -> int:
+        environments = [environment]
+        for match in _LATEX_TOKENS.finditer(self.source, self.index):
+            token = match.group()
+            if token.startswith(r"\begin") and "{" in token:
+                environments.append(token[token.index("{") + 1:-1])
+            elif token.startswith(r"\end") and "{" in token:
+                name = token[token.index("{") + 1:-1]
+                if environments.pop() != name:
+                    raise LatexRenderError(f"Mismatched environment: {name}.")
+                if not environments:
+                    self.index = match.end()
+                    return match.start()
+        raise LatexRenderError(rf"Missing \end{{{environments[-1]}}}.")
 
 
 def _split_top_level_display_spacing(latex: str) -> list[str]:
@@ -716,6 +770,8 @@ class FormulaRenderer:
         for box in boxes:
             image.alpha_composite(box.image, ((width - box.width) // 2, y))
             y += box.height + gap
+        if len(rows) == 1 and rows[0].tag is None and isinstance(rows[0].body, _AlignedRows):
+            image.info["math_row_breaks"] = boxes[0].image.info.get("math_row_breaks", [])
         # The middle of a multiline group is its math axis; single rows retain
         # their actual baseline (including fractions and scripts).
         baseline = boxes[0].baseline if len(boxes) == 1 else height // 2 + round(size_px * 0.25)
@@ -810,6 +866,7 @@ class FormulaRenderer:
         height = sum(baseline + descent for baseline, descent in row_metrics) + row_gap * max(0, len(scaled_rows) - 1)
         image = Image.new("RGBA", (max(1, width), max(1, height)), (0, 0, 0, 0))
         y = 0
+        row_breaks: list[int] = []
         for (cells, tag), (baseline, descent) in zip(scaled_rows, row_metrics):
             body_origin = (
                 (body_available_width - body_width) // 2
@@ -837,8 +894,10 @@ class FormulaRenderer:
             if tag is not None:
                 image.alpha_composite(tag.image, (width - tag.width, y + baseline - tag.baseline))
             y += baseline + descent + row_gap
+            row_breaks.append(min(height, y - row_gap // 2))
 
         group_baseline = height // 2 + round(size_px * 0.25)
+        image.info["math_row_breaks"] = row_breaks[:-1]
         return MathBox(image, min(image.height, group_baseline))
 
     @staticmethod
@@ -989,6 +1048,10 @@ class FormulaRenderer:
     def _text_box(self, text: str, size_px: int, seed_extra: str) -> MathBox:
         if not text:
             return MathBox(Image.new("RGBA", (1, size_px), (0, 0, 0, 0)), round(size_px * 0.75))
+        if text == "=" and self.engine.config.math_straight_equals:
+            return self._generated_symbol_box(GeneratedSymbolNode("equals"), size_px, seed_extra)
+        if self.engine.config.math_handwritten_greek and text in GREEK_PEN_STROKES:
+            return self._generated_symbol_box(GeneratedSymbolNode(text), size_px, seed_extra)
         width = max(16, round(self.engine.measure(text, size_px, math=True) + 2 * size_px))
         image, baseline = self.engine.render_line(
             text,
@@ -1020,6 +1083,38 @@ class FormulaRenderer:
         dy = self.engine._sample_position_offset(symbol_random, y_sigma)
         x_room = math.ceil(3.0 * x_sigma + stroke + 1)
         y_room = math.ceil(3.0 * y_sigma + stroke + 1)
+
+        if node.kind in GREEK_PEN_STROKES:
+            top, descent = (0.73, 0.25) if node.kind == "β" else (0.53, 0.04)
+            baseline = y_room + math.ceil(size_px * top)
+            image = Image.new(
+                "RGBA", (math.ceil(size_px * 0.61) + 2 * x_room, baseline + y_room + math.ceil(size_px * descent)),
+                (0, 0, 0, 0),
+            )
+            slant = symbol_random.uniform(0.01, 0.07)
+            width_scale = symbol_random.uniform(0.96, 1.04)
+            pen_width = min(stroke * 1.32, max(stroke, size_px * 0.10))
+            for start, segments in GREEK_PEN_STROKES[node.kind]:
+                points = [
+                    (x_room + dx + size_px * (x * width_scale - y * slant), baseline + dy + size_px * y)
+                    for x, y in _sample_cubic_stroke(start, segments)
+                ]
+                self._pen_stroke(image, points, pen_width, pressure_variation=0.26)
+            return MathBox(image, baseline)
+
+        if node.kind == "equals":
+            body_width = max(6, round(size_px * 0.37))
+            gap = max(size_px * 0.13, stroke * 2.2)
+            baseline = y_room + max(round(size_px * 0.45), math.ceil(gap / 2 + size_px * 0.23))
+            image = Image.new("RGBA", (body_width + 2 * x_room, baseline + y_room), (0, 0, 0, 0))
+            center = baseline - size_px * 0.22 + dy
+            tilt = size_px * symbol_random.uniform(-0.045, -0.012)
+            for index, y in enumerate((center - gap / 2, center + gap / 2)):
+                left = x_room + dx + index * size_px * 0.016
+                right = left + body_width * (0.92 if index == 0 else 1.0)
+                bend = size_px * symbol_random.uniform(-0.012, 0.012)
+                self._pen_stroke(image, self._rule_curve(left, y, right, y + tilt, bend, 0, size_px), stroke)
+            return MathBox(image, baseline)
 
         if node.kind == "cdot":
             body_width = max(7, round(size_px * 0.28))
@@ -1268,6 +1363,22 @@ class FormulaRenderer:
 
     def _accent_box(self, node: AccentNode, size_px: int, seed_extra: str, display_style: bool = False) -> MathBox:
         body = self._layout(node.body, size_px, f"{seed_extra}:body", display_style)
+        if node.kind == "boxed":
+            stroke = self._stroke_width(size_px)
+            tilt, bend, jitter = self._rule_variation(size_px)
+            slack = math.ceil(abs(tilt) + abs(bend) + jitter + stroke) + 2
+            padding = max(4, round(size_px * 0.18))
+            inset = slack + padding
+            image = Image.new("RGBA", (body.width + 2 * inset, body.height + 2 * inset), (0, 0, 0, 0))
+            image.alpha_composite(body.image, (inset, inset))
+            left, top = slack, slack
+            right, bottom = image.width - slack - 1, image.height - slack - 1
+            for x0, y0, x1, y1 in (
+                (left, top, right, top), (right, top, right, bottom),
+                (right, bottom, left, bottom), (left, bottom, left, top),
+            ):
+                self.draw_rule(image, x0, y0, x1, y1, size_px, width=stroke, anchor_ends=True)
+            return MathBox(image, body.baseline + inset)
         if node.kind in {"bar", "overline", "underline", "vec"}:
             stroke = self._stroke_width(size_px)
             stroke_extent = max(1, math.ceil(stroke))
@@ -1339,7 +1450,7 @@ class FormulaRenderer:
     def _matrix_box(self, node: MatrixNode, size_px: int, seed_extra: str) -> MathBox:
         if not node.rows:
             return self._text_box("", size_px, seed_extra)
-        cell_size = max(10, round(size_px * 0.82))
+        cell_size = size_px if node.full_size else max(10, round(size_px * 0.82))
         rows = [
             [self._layout(cell, cell_size, f"{seed_extra}:cell:{row_index}:{column_index}") for column_index, cell in enumerate(row)]
             for row_index, row in enumerate(node.rows)
@@ -1363,7 +1474,10 @@ class FormulaRenderer:
         for row, (baseline, descent) in zip(rows, row_metrics):
             x = 0
             for column, cell in enumerate(row):
-                image.alpha_composite(cell.image, (x + (column_widths[column] - cell.width) // 2, y + baseline - cell.baseline))
+                slack = column_widths[column] - cell.width
+                align = node.alignment[column:column + 1]
+                offset = {"l": 0, "r": slack}.get(align, slack // 2)
+                image.alpha_composite(cell.image, (x + offset, y + baseline - cell.baseline))
                 x += column_widths[column] + col_gap
             y += baseline + descent + row_gap
         grid = MathBox(image, height // 2)
@@ -1423,6 +1537,8 @@ class FormulaRenderer:
         anchors: list[tuple[float, float]],
         width: float,
         fill: tuple[int, ...] | None = None,
+        *,
+        pressure_variation: float = 0.0,
     ) -> None:
         if len(anchors) < 2:
             return
@@ -1447,7 +1563,7 @@ class FormulaRenderer:
             min(0.8, max(0.0, self.engine.config.sdt_width_jitter))
             * self.engine._math_jitter_scale()
             if self.engine.uses_sdt_trajectories
-            else 0.0
+            else pressure_variation
         )
         taper = (
             min(0.8, max(0.0, self.engine.config.sdt_taper))
@@ -1562,6 +1678,17 @@ class FormulaRenderer:
     def _rule_jitter_offset(self, jitter: float) -> float:
         magnitude = self.random.uniform(jitter * 0.35, jitter)
         return magnitude if self.random.random() < 0.5 else -magnitude
+
+
+def _sample_cubic_stroke(start, segments):
+    yield start
+    for first, second, end in segments:
+        for step in range(1, 13):
+            t = step / 12
+            u = 1 - t
+            yield tuple(u**3 * a + 3 * u**2 * t * b + 3 * u * t**2 * c + t**3 * d
+                        for a, b, c, d in zip(start, first, second, end))
+        start = end
 
 
 def _connected_root_path(
@@ -1717,11 +1844,11 @@ def _parse_display_rows(source: str) -> list[_DisplayRow]:
                 raise LatexRenderError("Multiple equation tags on the same formula group.")
             rows.append(_DisplayRow(aligned_rows, tag))
             continue
-        # The existing renderer also accepts styles and delimiters around
-        # multiline environments. Preserve those tokens when unwrapping them.
+        # Aligned environments inside a command argument are laid out as a
+        # grid by the math parser so the enclosing command can wrap every row.
         unwrapped = (
             environment.group("body") if environment else re.sub(
-                r"\\(?:begin|end)\s*\{(?:aligned|align|equation|gathered)\*?\}", " ", body,
+                r"\\(?:begin|end)\s*\{(?:equation|gathered)\*?\}", " ", body,
             )
         )
         if unwrapped != body:
@@ -1775,44 +1902,13 @@ def _strip_math_delimiters(latex: str) -> str:
 
 def _formula_lines(latex: str) -> list[str]:
     source = _strip_math_delimiters(latex)
-    if re.search(r"\\begin\{(?:matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|cases)\}", source):
-        return [source]
-    source = re.sub(r"\\begin\{(?:aligned|align|equation|gathered)\*?\}", "", source)
-    source = re.sub(r"\\end\{(?:aligned|align|equation|gathered)\*?\}", "", source)
-    return [line.strip() for line in re.split(r"\\\\", source) if line.strip()]
+    source = re.sub(r"\\(?:begin|end)\s*\{(?:equation|gathered)\*?\}", "", source)
+    return [line.strip() for line in _split_top_level(source, r"\\") if line.strip()]
 
 
 def _parse_grid_body(body: str) -> list[list[MathNode]]:
-    rows: list[list[MathNode]] = []
-    row: list[MathNode] = []
-    buffer: list[str] = []
-    depth = 0
-    index = 0
-
-    def flush_cell() -> None:
-        source = "".join(buffer).strip()
-        row.append(LatexMathParser(source).parse() if source else TextNode(""))
-        buffer.clear()
-
-    def flush_row() -> None:
-        flush_cell()
-        rows.append(row.copy())
-        row.clear()
-
-    while index < len(body):
-        char = body[index]
-        if char == "{" and (index == 0 or body[index - 1] != "\\"):
-            depth += 1
-        elif char == "}" and (index == 0 or body[index - 1] != "\\"):
-            depth -= 1
-        if depth == 0 and char == "&":
-            flush_cell()
-        elif depth == 0 and char == "\\" and index + 1 < len(body) and body[index + 1] == "\\":
-            flush_row()
-            index += 1
-        else:
-            buffer.append(char)
-        index += 1
-    if buffer or row:
-        flush_row()
-    return rows
+    return [
+        [LatexMathParser(cell.strip()).parse() for cell in _split_top_level(row, "&")]
+        for row in _split_top_level(body, r"\\")
+        if row.strip()
+    ]

@@ -2,6 +2,7 @@ import unittest
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image, ImageChops
 
@@ -20,6 +21,47 @@ from markdown_to_handwrite.renderer import ReportRenderer
 
 
 class FormulaRendererTests(unittest.TestCase):
+    def test_uncovered_math_commands_use_the_bundled_symbol_font(self):
+        engine = HandwritingEngine(HandwritingConfig(
+            font_path="font/Latin-Caveat-Regular.ttf",
+            sdt_trajectory_enabled=False,
+            prefer_handright=False,
+        ))
+        engine.font_paths = engine.math_font_paths = [engine.font_path]
+        self.assertEqual(engine._font_path_for_char("x", 48, math=True), engine.font_path)
+        self.assertEqual(engine._font_path_for_char("⇕", 48), engine.font_path)
+        self.assertEqual(Path(engine._font_path_for_char("⇕", 48, math=True)).name, "STIXTwoMath-Regular.ttf")
+        self.assertIsNotNone(FormulaRenderer(engine, seed=7).render(r"\Updownarrow", 48, 250).getbbox())
+
+    def test_handwritten_equals_has_two_separate_strokes(self):
+        engine = HandwritingEngine(HandwritingConfig(
+            sdt_trajectory_enabled=False,
+            math_straight_equals=True,
+            math_match_body_ink=True,
+        ))
+        image = FormulaRenderer(engine, seed=7).render_inline("=", 48, 250).image
+        mask = image.getchannel("A").point(lambda alpha: 255 if alpha >= 110 else 0)
+        occupied = [bool(mask.crop((0, y, mask.width, y + 1)).getbbox()) for y in range(mask.height)]
+        self.assertEqual(sum(row and not previous for previous, row in zip([False, *occupied], occupied)), 2)
+
+    def test_handwritten_greek_renders_latex_and_unicode_without_font_glyphs(self):
+        engine = HandwritingEngine(HandwritingConfig(
+            sdt_trajectory_enabled=False,
+            math_handwritten_greek=True,
+            math_match_body_ink=True,
+        ))
+        for size in (18, 60):
+            for command, character in ((r"\alpha", "α"), (r"\beta", "β")):
+                with self.subTest(character=character, size=size), patch.object(engine, "render_line") as render_line:
+                    latex = FormulaRenderer(engine, seed=7).render_inline(command, size, 250)
+                    unicode = FormulaRenderer(engine, seed=7).render_inline(character, size, 250)
+                    render_line.assert_not_called()
+                    self.assertEqual(latex.image.tobytes(), unicode.image.tobytes())
+                    bounds = latex.image.getchannel("A").point(lambda alpha: 255 if alpha >= 110 else 0).getbbox()
+                    self.assertIsNotNone(bounds)
+                    if character == "β":
+                        self.assertGreater(bounds[3], latex.baseline)
+
     def test_sdt_formula_rules_use_the_same_pen_width_at_every_math_size(self):
         engine = HandwritingEngine(
             HandwritingConfig(prefer_handright=False, sdt_stroke_width=14),
@@ -74,6 +116,46 @@ class FormulaRendererTests(unittest.TestCase):
         fraction = self.renderer.render(r"g = \frac{4\pi^2 l}{T^2}", 34, 900)
         self.assertGreater(fraction.height, plain.height)
         self.assertIsNotNone(fraction.getchannel("A").getbbox())
+
+    def test_boxed_formula_has_padding_border_and_preserves_baseline(self):
+        plain = self.renderer.render_inline(r"\frac{a_n}{n^2}", 34, 900)
+        boxed = self.renderer.render_inline(r"\boxed{\frac{a_n}{n^2}}", 34, 900)
+        self.assertGreater(boxed.width, plain.width)
+        self.assertGreater(boxed.height, plain.height)
+        self.assertGreater(boxed.baseline, plain.baseline)
+        alpha = boxed.image.getchannel("A")
+        self.assertIsNotNone(alpha.crop((0, 0, boxed.width, (boxed.height - plain.height) // 2)).getbbox())
+
+    def test_copied_series_formulas_render_without_fallback(self):
+        source = Path("tests/fixtures/copied_series.md").read_text(encoding="utf-8")
+        blocks = parse_markdown(source)
+        formulas = [block.text for block in blocks if isinstance(block, FormulaBlock)]
+        self.assertGreaterEqual(len(formulas), 8)
+        for formula in formulas:
+            with self.subTest(formula=formula):
+                image = self.renderer.render(formula, 34, 1800)
+                self.assertIsNotNone(image.getchannel("A").getbbox())
+        for block in blocks:
+            for part in getattr(block, "parts", []):
+                if part.kind == "math":
+                    self.renderer.render_inline(part.text, 34, 1800)
+
+    def test_copied_lr_formulas_preserve_sets_and_multiline_layout(self):
+        source = r"""
+\\[ I\_{10}=\\{[B\rightarrow A\cdot,\\$]\\} \\]
+
+\\[ \begin{array}{ll} (0)&S'\rightarrow S\\\ (1)&S\rightarrow A\*B \end{array} \\]
+
+\\[ \boxed{\begin{aligned} FOLLOW(S)&=\\{\\$\\}\\\ FOLLOW(A)&=\\{\*,\\$\\} \end{aligned}} \\]
+"""
+        item, productions, follow = parse_markdown(source)
+        self.assertEqual(item.text, r"I_{10}=\{[B\rightarrow A\cdot,\$]\}")
+        single_row = self.renderer.render(item.text, 34, 900)
+        for block in (productions, follow):
+            with self.subTest(formula=block.text):
+                image = self.renderer.render(block.text, 34, 900)
+                self.assertIsNotNone(image.getchannel("A").getbbox())
+                self.assertGreater(image.height, single_row.height)
 
     def test_root_and_accent_render(self):
         image = self.renderer.render(r"\bar{g}+\overline{v}+\underline{x} = 2\pi\sqrt{\frac{l}{g}}", 34, 1200)
@@ -370,6 +452,26 @@ class ReportRuleRenderingTests(unittest.TestCase):
         self.assertEqual(len(pages), 2)
         self.assertIsNone(first_page_difference.getbbox())
         self.assertIsNotNone(second_page_difference.getbbox())
+
+    def test_multiline_formula_uses_remaining_page_without_cutting_rows(self):
+        config = ReportConfig()
+        config.background.style = "image"
+        config.background.image = "background/提取的红线纸.png"
+        config.layout.show_page_numbers = False
+        report = ReportRenderer(config)
+        latex = r"\begin{aligned}" + r"\\".join(
+            rf"&x_{i}=\frac{{{i}}}{{{i + 1}}}" for i in range(8)
+        ) + r"\end{aligned}"
+        image = report._render_formula_image(latex, "pagination")
+        breaks = image.info.get("math_row_breaks", [])
+        self.assertEqual(len(breaks), 7)
+        report.y = report.bottom_limit - report._formula_first_height(image) * 3
+        before = report.pages[0].copy()
+        report._draw_formula(latex, image=image)
+        self.assertEqual(len(report.pages), 2)
+        self.assertIsNotNone(ImageChops.difference(before.convert("RGB"), report.pages[0].convert("RGB")).getbbox())
+        for boundary in breaks:
+            self.assertIsNone(image.getchannel("A").crop((0, boundary, image.width, boundary + 1)).getbbox())
 
     def test_paragraph_justification_only_targets_full_non_final_lines(self):
         config = ReportConfig()

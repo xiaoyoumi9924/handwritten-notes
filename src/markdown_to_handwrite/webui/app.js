@@ -2,7 +2,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const DRAFT_STORAGE_KEY = "markdown-to-handwrite-draft-v1";
 const SCAN_SESSION_KEY = "markdown-to-handwrite-scan-session-v1";
-const PRESET_NAMES = { formal: "纸间清风体", personal_v6: "游丝细行体", anjingchen: "行云映墨体", shaohua: "平方韶华体", caveat: "Caveat", kalam: "Kalam" };
+const PRESET_NAMES = { formal: "纸间清风体", personal_v6: "游丝细行体", anjingchen: "行云映墨体", yunyan: "云烟体", liguofu: "李国夫手写体", shaohua: "平方韶华体", caveat: "Caveat", kalam: "Kalam" };
 const SAMPLE_PAGE_COUNT = 3;
 const MAX_SCAN_FILE_BYTES = 18 * 1024 * 1024;
 const RED_LINED_PAPER = "background/提取的红线纸.png";
@@ -35,7 +35,7 @@ const state = {
   files: { pdf: null, docx: null },
   outputFormat: "image",
   page: 0,
-  zoom: 1.06,
+  zoom: 0.96,
   rendering: false,
   renderStartedAt: 0,
   renderTimer: null,
@@ -115,6 +115,7 @@ function persistDraft() {
       caveatTableInkVersion: 1,
       caveatMathInkVersion: 2,
       caveatCorrectionVersion: 1,
+      localFontMathVersion: 3,
       paperLayoutVersion: state.paperLayoutVersion,
       savedAt: Date.now(),
     }));
@@ -549,7 +550,7 @@ function markChanged() {
 
 function updateStyleSelection() {
   $("#font-preset").value = state.selectedPreset || "custom";
-  $(".preset-monogram").textContent = ({ personal_v6: "游", anjingchen: "行", shaohua: "韶", caveat: "C", kalam: "K" })[state.selectedPreset] || "纸";
+  $(".preset-monogram").textContent = ({ personal_v6: "游", anjingchen: "行", yunyan: "云", liguofu: "李", shaohua: "韶", caveat: "C", kalam: "K" })[state.selectedPreset] || "纸";
   $("#font-preset-name").textContent = PRESET_NAMES[state.selectedPreset] || "自定义笔迹";
   $$('[data-font-option]').forEach((option) => option.setAttribute("aria-selected", String(option.dataset.fontOption === state.selectedPreset)));
   $$("[data-preset]").forEach((button) => {
@@ -1846,14 +1847,10 @@ async function exportScans() {
       format: state.scanFormat,
       edits: state.scanPages.map(page => ({marks: page.marks || [], rotation: 0, crop: null})),
     });
-    const link = document.createElement("a");
-    link.href = result.url;
-    link.download = result.filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    addExportRecord({name: result.filename, url: result.url, source: "scan", pages: state.scanPages.length});
-    showToast("文件已导出", result.filename);
+    const saved = await saveOutputFile(result.url, result.filename);
+    if (!saved) return;
+    addExportRecord({name: saved, url: result.url, source: "scan", pages: state.scanPages.length});
+    showToast("文件已导出", saved);
   } catch (error) {
     showToast("导出失败", error.message || "请重试。", true);
   }
@@ -1908,7 +1905,7 @@ async function saveTextExport() {
     showToast("导出文件未就绪", "请重新生成手稿后再试。", true);
     return;
   }
-  if (typeof window.showSaveFilePicker !== "function") {
+  if (!window.pywebview?.api?.save_export && typeof window.showSaveFilePicker !== "function") {
     showToast("当前浏览器不支持选择保存位置", "请使用最新版 Chrome 或 Edge 打开此页面后导出。", true);
     return;
   }
@@ -1919,6 +1916,15 @@ async function saveTextExport() {
   };
   const option = formats[format];
   try {
+    if (window.pywebview?.api?.save_export) {
+      if (hasPendingPageEdits() && !(await savePageEdits())) return;
+      const url = state.files[format];
+      const saved = await saveOutputFile(url, option.filename);
+      if (!saved) return;
+      addExportRecord({ name: saved, url, source: "text", pages: state.pages.length });
+      showToast("导出成功", `已保存 ${saved}`);
+      return;
+    }
     const handle = await window.showSaveFilePicker({
       suggestedName: option.filename,
       types: [{ description: option.description, accept: { [option.mime]: [option.extension] } }],
@@ -1942,6 +1948,20 @@ async function saveTextExport() {
   } catch (error) {
     if (error.name !== "AbortError") showToast("导出失败", error.message || "请检查保存权限后重试。", true);
   }
+}
+
+async function saveOutputFile(url, filename) {
+  if (window.pywebview?.api?.save_export) {
+    const result = await window.pywebview.api.save_export(url, filename);
+    return result.cancelled ? null : result.name;
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  return filename;
 }
 
 function movePage(direction) {
@@ -2466,17 +2486,32 @@ async function initialize() {
     state.sections = bootstrap.sections;
     state.presets = bootstrap.presets;
     state.assets = bootstrap.assets;
-    $("#font-preset option[value=personal_v6]").disabled = !Object.hasOwn(state.presets, "personal_v6");
-    $("[data-font-option=personal_v6]").disabled = !Object.hasOwn(state.presets, "personal_v6");
-    $("#font-preset option[value=anjingchen]").disabled = !Object.hasOwn(state.presets, "anjingchen");
-    $("[data-font-option=anjingchen]").disabled = !Object.hasOwn(state.presets, "anjingchen");
-    $("#font-preset option[value=shaohua]").disabled = !Object.hasOwn(state.presets, "shaohua");
-    $("[data-font-option=shaohua]").disabled = !Object.hasOwn(state.presets, "shaohua");
-    $("#font-preset option[value=caveat]").disabled = !Object.hasOwn(state.presets, "caveat");
-    $("[data-font-option=caveat]").disabled = !Object.hasOwn(state.presets, "caveat");
-    $("#font-preset option[value=kalam]").disabled = !Object.hasOwn(state.presets, "kalam");
-    $("[data-font-option=kalam]").disabled = !Object.hasOwn(state.presets, "kalam");
-    if (!draft?.config) applyPreset("formal", false, false);
+    const localFontOptions = $$("[data-local-font]");
+    for (const button of $$('[data-font-option]')) {
+      const name = button.dataset.fontOption;
+      const option = $(`#font-preset option[value="${name}"]`);
+      option.disabled = button.disabled = !Object.hasOwn(state.presets, name);
+      if (button.hasAttribute("data-local-font")) option.hidden = button.hidden = button.disabled;
+    }
+    const migrateFontPreset = draft?.preset === "moxu" ||
+      localFontOptions.some(button => button.dataset.fontOption === draft?.preset && button.disabled);
+    const migrateLocalFontMath = draft?.config && (draft.localFontMathVersion || 0) < 3 &&
+      localFontOptions.some(button => button.dataset.fontOption === draft.preset && !button.disabled);
+    if (migrateLocalFontMath) {
+      const target = state.presets[draft.preset];
+      const previous = { math_handwritten_greek: false };
+      if ((draft.localFontMathVersion || 0) < 2) Object.assign(previous, {
+        math_inline_scale: draft.localFontMathVersion ? 1.1 : 1,
+        math_display_left_aligned: false, math_jitter_scale: 0.08, math_rule_tilt_ratio: 0.015,
+        math_rule_wobble_ratio: 0.003, math_rule_jitter_ratio: 0.020 });
+      if (!draft.localFontMathVersion) Object.assign(previous, { math_font_pt: 16,
+        math_match_body_ink: false, math_wrap_long: false, math_straight_equals: false });
+      for (const [key, value] of Object.entries(previous)) {
+        if (state.config.handwriting[key] === value) state.config.handwriting[key] = target[`handwriting.${key}`];
+      }
+    }
+    if (migrateFontPreset) state.config.handwriting = clone(state.defaults.handwriting);
+    if (!draft?.config || migrateFontPreset) applyPreset("formal", false, false);
     else {
       state.selectedPreset = Object.hasOwn(state.presets, draft.preset) ? draft.preset : null;
       updateStyleSelection();
@@ -2506,7 +2541,7 @@ async function initialize() {
       $("#example-select").value = draftOption.value;
       $("#markdown-editor").value = draft.markdown;
       updateDocumentStats();
-      if (migrateFontSpacing || migratePaperMargin) saveDraftNow();
+      if (migrateFontSpacing || migratePaperMargin || migrateFontPreset || migrateLocalFontMath) saveDraftNow();
     } else {
       const preferred = bootstrap.examples.find((example) => example.value === "report0.md") || bootstrap.examples[0];
       if (preferred) {
@@ -2550,6 +2585,19 @@ function initHistory() {
   $$('[data-history-source]').forEach(button => button.addEventListener("click", () => { historySource = button.dataset.historySource; historyPage = 1; $$('[data-history-source]').forEach(b => b.classList.toggle("active", b === button)); renderHistory(); }));
   ["#history-format", "#history-time", "#history-search", "#history-page-size"].forEach(selector => $(selector).addEventListener("input", () => { historyPage = 1; renderHistory(); }));
   $("#history-prev").addEventListener("click", () => { historyPage--; renderHistory(); }); $("#history-next").addEventListener("click", () => { historyPage++; renderHistory(); });
+  $("#history-rows").addEventListener("click", async event => {
+    const link = event.target.closest("a[download]");
+    if (!link || !window.pywebview?.api?.save_export) return;
+    event.preventDefault();
+    try {
+      const url = new URL(link.href);
+      if (url.origin !== location.origin) throw new Error("导出文件地址无效。");
+      const saved = await saveOutputFile(url.pathname + url.search, link.download);
+      if (saved) showToast("导出成功", `已保存 ${saved}`);
+    } catch (error) {
+      showToast("导出失败", error.message || "请重新生成后再试。", true);
+    }
+  });
   $("#history-rows").addEventListener("click", event => { const button = event.target.closest("[data-delete-history]"); if (!button) return; if (confirm("确定删除这条导出记录？文件本身不会被删除。")) { saveExportRecords(readExportRecords().filter(r => r.id !== button.dataset.deleteHistory)); renderHistory(); } });
 }
 

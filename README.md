@@ -12,10 +12,9 @@
 | --- | --- |
 | Windows 10 / 11（64 位） | [下载 Windows 版](https://github.com/xiaoyoumi9924/handwritten-notes/releases/latest/download/Miaobi-Windows.zip) |
 | macOS（Apple 芯片） | [下载 macOS Apple 芯片版](https://github.com/xiaoyoumi9924/handwritten-notes/releases/latest/download/Miaobi-macOS-Apple-Silicon.zip) |
-| macOS（Intel 芯片） | [下载 macOS Intel 版](https://github.com/xiaoyoumi9924/handwritten-notes/releases/latest/download/Miaobi-macOS-Intel.zip) |
 | Ubuntu / Linux（64 位） | [下载 Linux 版](https://github.com/xiaoyoumi9924/handwritten-notes/releases/latest/download/Miaobi-Linux.tar.gz) |
 
-下载并解压后，Windows 双击 `Miaobi.exe`；macOS 打开 `Miaobi.app`；Linux 运行 `Miaobi` 文件夹中的 `Miaobi`。程序在本机运行，无需另外安装 Python。
+下载并解压后，Windows 双击 `Miaobi.exe`；macOS 打开 `Miaobi.app`；Linux 运行 `Miaobi` 文件夹中的 `Miaobi`。程序在本机运行，无需另外安装 Python。macOS 版支持 Apple 芯片，不再提供 Intel 芯片版。
 
 macOS 版尚未经过 Apple 公证，首次打开时可能需要在「系统设置 → 隐私与安全性」中允许打开。Windows 版需要系统安装 Microsoft Edge WebView2 运行时。Linux 版使用 Qt 界面，可能需要安装系统图形库。
 
@@ -39,6 +38,8 @@ macOS 版尚未经过 Apple 公证，首次打开时可能需要在「系统设�
 2. 选择正文书体、纸张背景和输出格式；展开「更多排版参数」可继续调整。
 3. 点击「开始转换」，在右侧逐页预览；需要时添加批注、高亮或下划线。
 4. 确认效果后点击导出，选择图片、Word 或 PDF。
+
+本机已有的 `云烟体.ttf` 和 `李国夫手写体.ttf` 可放入用户主目录下的 `妙笔工坊/fonts/`。重新加载界面后，已放入的字体会出现在「正文书体」中。
 
 ### 3. 扫描纸质文档
 
@@ -65,6 +66,25 @@ irm https://github.com/xiaoyoumi9924/handwritten-notes/releases/latest/download/
 ```
 
 第一次运行会下载源码、安装依赖并打开页面，同时安装 `miaobi` 命令；以后重新打开终端，运行 `miaobi` 即可启动。默认地址为 <http://127.0.0.1:8765/>；如果端口已被占用，程序会自动选择其他端口，并在终端显示地址。使用期间保持终端打开，按 `Ctrl+C` 停止。
+
+Web 服务仅监听本机地址，并使用启动时生成的请求令牌保护本机操作。
+
+从源码开发时，可在项目目录执行 `python -m pip install -e .` 安装可编辑版本。使用 Python 3.12 测试时，可先运行 `python -m pip install -r requirements-ci.lock -r requirements-test.lock`，再执行 `PYTHONPATH=src python -m pytest tests`，确保加载当前源码；Windows PowerShell 使用 `$env:PYTHONPATH='src'` 后再运行测试。
+
+CI 和桌面打包使用 Python 3.12，并分别通过 `requirements-ci.lock`、`requirements-test.lock` 和 `requirements-desktop.lock` 固定版本。更新依赖后，可使用 uv 0.9.28 依次执行：
+
+```sh
+uv pip compile requirements.txt -c requirements-ci-constraints.txt --python-version 3.12 --universal --no-header --no-annotate -o requirements-ci.lock
+uv pip compile requirements-test.in --python-version 3.12 --universal --no-header --no-annotate -o requirements-test.lock
+uv pip compile requirements-desktop.in --python-version 3.12 --universal --no-header --no-annotate -o requirements-desktop.lock
+```
+
+
+扫描预览缓存可先用 `python scripts/clean_scan_cache.py` 查看可清理的数量和大小，再用 `python scripts/clean_scan_cache.py --delete` 清理 7 天前的预览；可用 `--days` 调整保留天数。脚本只处理可重新生成的滤镜和恢复预览，不删除扫描原图、导出文件或历史记录。桌面版数据可通过 `--root "~/妙笔工坊/output/scans"` 指定。
+
+可运行 `python scripts/output_usage.py` 查看输出目录的占用及最大的生成任务；桌面版可添加 `--root "~/妙笔工坊/output"`。历史记录的下载链接依赖输出文件，删除这些文件会使对应链接失效。
+
+要清理具体生成任务，先关闭妙笔工坊，用 `python scripts/clean_output_jobs.py --job 任务编号` 预览；确认编号和空间占用后，加上 `--delete` 执行。可重复使用 `--job` 选择多个任务；桌面版同样可以用 `--root "~/妙笔工坊/output"` 指定目录。删除后，浏览器里的对应历史记录需要手动移除，原先另存到其他位置的文件不受影响。
 
 > Web 版实际使用 Python 和 Git；Node.js 不参与当前版本的运行。Windows 安装 Python 时请保留 Python Launcher（`py`）。源码和生成文件保存在用户目录下的 `.miaobi/app/`，已有安装不会被覆盖。
 
