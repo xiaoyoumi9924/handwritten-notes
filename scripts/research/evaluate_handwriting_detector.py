@@ -1,7 +1,7 @@
 """Inspect a candidate detector; never erase pixels based on these boxes.
 
 Requires ultralytics in an experimental environment. Example:
-  python scripts/evaluate_handwriting_detector.py --model /path/best.pt
+  python scripts/research/evaluate_handwriting_detector.py --model /path/best.pt
 """
 import argparse
 import json

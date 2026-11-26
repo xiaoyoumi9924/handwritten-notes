@@ -12,6 +12,6 @@
 
 ## 复现
 
-脚本均只写本地实验目录。先按 `docres-local-evaluation.md` 准备源码、权重；运行 `scripts/create_docres_validation_samples.py` 后，用 `DOCRES_STUDY_DIR=output/docres-color-v2 DOCRES_SOURCE_DIR=output/docres-color-v2/synthetic/sources DOCRES_SAMPLES=color.png,tinted.png,mono.png PYTHONPATH=src .venv/bin/python scripts/evaluate_docres.py` 推理，再运行 `PYTHONPATH=src .venv/bin/python scripts/evaluate_docres_color_synthetic.py`。本记录中的数字对应本机最初生成的合成样本；生成脚本使用系统默认字体以便跨平台执行，重新生成的文字形状可能不同，指定填充、纸面和浅线区域不受字体影响。
+脚本均只写本地实验目录。先按 `docres-local-evaluation.md` 准备源码、权重；运行 `scripts/research/create_docres_validation_samples.py` 后，用 `DOCRES_STUDY_DIR=output/docres-color-v2 DOCRES_SOURCE_DIR=output/docres-color-v2/synthetic/sources DOCRES_SAMPLES=color.png,tinted.png,mono.png PYTHONPATH=src .venv/bin/python scripts/research/evaluate_docres.py` 推理，再运行 `PYTHONPATH=src .venv/bin/python scripts/research/evaluate_docres_color_synthetic.py`。本记录中的数字对应本机最初生成的合成样本；生成脚本使用系统默认字体以便跨平台执行，重新生成的文字形状可能不同，指定填充、纸面和浅线区域不受字体影响。
 
-真实图候选脚本为 `scripts/evaluate_docres_color_v2.py` 和 `scripts/evaluate_docres_independent.py`，输出及数据目录见上文；后三张和裁切样本分别需要 `output/docres-independent`、`output/docres-page-crop` 下已有来源和 DocRes 输出。没有根据少量样本将试验方案默认接入应用。
+真实图候选脚本为 `scripts/research/evaluate_docres_color_v2.py` 和 `scripts/research/evaluate_docres_independent.py`，输出及数据目录见上文；后三张和裁切样本分别需要 `output/docres-independent`、`output/docres-page-crop` 下已有来源和 DocRes 输出。没有根据少量样本将试验方案默认接入应用。

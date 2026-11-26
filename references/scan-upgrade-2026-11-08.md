@@ -45,8 +45,8 @@
 ```sh
 PYTHONPATH=src .venv/bin/python -m pytest tests/test_scan_enhancement.py tests/test_scanner_filters.py tests/test_handwriting_removal.py tests/test_scan_corners.py tests/test_scan_previews.py tests/test_scan_restoration.py -q
 node --test tests/test_scan_state.cjs
-PYTHONPATH=src .venv/bin/python scripts/evaluate_scan_filters.py --output output/scan-upgrade-20261108/after
-PYTHONPATH=src .venv/bin/python scripts/evaluate_handwriting_removal.py --sources output/handwriting-removal/sources --output output/scan-upgrade-20261108/handwriting
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_scan_filters.py --output output/scan-upgrade-20261108/after
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_handwriting_removal.py --sources output/handwriting-removal/sources --output output/scan-upgrade-20261108/handwriting
 ```
 
 本地服务已重启；真实 HTTP 上传后，五种处理均成功返回版本14，去手写能力已启用，记录见 `output/scan-upgrade-20261108/http-smoke.json`。刷新界面后重新扫描可获得新版结果，原有已生成的页面不会自动重算。

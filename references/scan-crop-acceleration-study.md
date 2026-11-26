@@ -8,7 +8,7 @@
 
 ## 本机模型加速实验
 
-修改 `scripts/evaluate_docres.py`，允许使用 `DOCRES_DEVICE=mps` 在本机 Apple 图形处理器推理。仍需手工指定，默认 CPU；本项目的产品滤镜尚未接入 DocRes 或该加速，不会因为这次试验在后台额外运行模型。
+修改 `scripts/research/evaluate_docres.py`，允许使用 `DOCRES_DEVICE=mps` 在本机 Apple 图形处理器推理。仍需手工指定，默认 CPU；本项目的产品滤镜尚未接入 DocRes 或该加速，不会因为这次试验在后台额外运行模型。
 
 以长边768，CPU 4 线程，测量模型推理及张量输出复制、不含模型加载、预处理、上传、导出：
 

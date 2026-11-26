@@ -10,7 +10,7 @@ records=[]
 for number,(source,target,box) in enumerate([(4384,4383,(69,386,874,1370)),(4386,4387,(69,553,874,1205)),(4388,4389,(69,302,874,1528))],1):
     images=[]
     for name in (source,target):
-        image=Image.open(f'/Users/meiyh9924/Downloads/IMG_{name}.PNG').convert('RGB')
+        image=Image.open(f'/Users/username/Downloads/IMG_{name}.PNG').convert('RGB')
         crop=tuple(round(v*(image.width/943 if i%2==0 else image.height/2048)) for i,v in enumerate(box))
         images.append(image.crop(crop))
     original,reference=images;original.save(root/f'{number}-input.png');reference.save(root/f'{number}-reference.png')

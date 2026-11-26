@@ -34,8 +34,8 @@ from .markdown_parser import (
 )
 from .typography import westernize_punctuation
 from .page_store import DiskPages
+from .paths import PROJECT_ROOT
 
-PROJECT_ROOT = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
 BACKGROUND_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
@@ -1102,7 +1102,7 @@ class ReportRenderer:
         col_count = max(len(block.headers), *(len(row) for row in block.rows)) if block.rows else len(block.headers)
         widths = self._table_widths(block, col_count, size)
         header_spans = self._table_row_spans(block, 0, block.headers)
-        header_rowspans = self._table_row_rowspans(block, 0, block.headers)
+        header_rowspans = self._table_row_rowspans(block, 0, block.headers)  # noqa: F841 - TODO: 表头 rowspan 计算后未被使用，需确认是否遗漏
         header_layout = (
             self._table_row_layout(block.headers, widths, size, line_h, pad, "table:header", header_spans)
             if block.headers

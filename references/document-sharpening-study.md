@@ -28,4 +28,4 @@
 
 扫描相关58项与20个子测试通过，前端扫描状态与上传格式检查通过。新增5项针对白底、红蓝笔迹、单像素细线、模糊边缘、空白纸面噪声、彩色填充、旋转裁切及预览与PNG导出一致的检查。真实HTTP验证上传、增强锐化、缩略图及PNG/JPG/PDF/Word导出；浏览器实际上传参考裁片并选择增强锐化、扫描，确认新入口、结果和导出按钮可用。服务已更新，刷新并重新扫描可使用。
 
-复现：`PYTHONPATH=src .venv/bin/python scripts/evaluate_document_sharp.py`（需要六张本机参考截图），`PYTHONPATH=src .venv/bin/python scripts/evaluate_scan_filters.py --output output/document-sharp-study/real`。
+复现：`PYTHONPATH=src .venv/bin/python scripts/research/evaluate_document_sharp.py`（需要六张本机参考截图），`PYTHONPATH=src .venv/bin/python scripts/research/evaluate_scan_filters.py --output output/document-sharp-study/real`。

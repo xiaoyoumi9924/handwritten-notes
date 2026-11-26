@@ -1,6 +1,6 @@
 """Render experimental erasure through the production path, with negative controls.
 
-PYTHONPATH=src .venv/bin/python scripts/evaluate_handwriting_removal.py --sources DIR
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_handwriting_removal.py --sources DIR
 No reference targets are assumed: pixel-change counts are diagnostic, not
 handwriting accuracy. Pure printed negatives should remain unchanged.
 """

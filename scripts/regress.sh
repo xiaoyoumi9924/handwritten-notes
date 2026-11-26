@@ -10,4 +10,4 @@ else
     TEST_PYTHON=python3
 fi
 cd "$ROOT_DIR"
-PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" exec "$TEST_PYTHON" -m unittest discover -s tests -v
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" exec "$TEST_PYTHON" -m pytest tests "$@"

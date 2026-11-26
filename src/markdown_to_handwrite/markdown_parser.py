@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -16,6 +17,7 @@ try:
 except Exception:  # pragma: no cover - optional dependency fallback
     dollarmath_plugin = None
 
+logger = logging.getLogger(__name__)
 
 @dataclass
 class InlinePart:
@@ -419,6 +421,7 @@ def _html_media_parts(markup: str) -> list[InlinePart]:
         parser.feed(markup)
         parser.close()
     except Exception:
+        logger.debug("Could not parse inline HTML media markup: %r", markup, exc_info=True)
         return []
     return parser.parts
 

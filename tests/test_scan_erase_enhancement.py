@@ -1,12 +1,7 @@
-import io
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageDraw
-from markdown_to_handwrite.scanner import ScanService, process_scan_image
 
 
 class SparseDetailTests(unittest.TestCase):

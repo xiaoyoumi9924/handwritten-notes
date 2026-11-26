@@ -8,6 +8,6 @@
 
 观察到 appearance 能白化纸面，课程表的彩色填充比现有算法保留更多；公式页仍有浅文字，需要放大检查。deshadowing 保留颜色，但本次图片纸面仍偏灰。推理明显慢于现有滤镜，样本量不足以证明适合直接替换；没有接入应用，也无法据此声称达到扫描全能王效果。
 
-复现：`PYTHONPATH=src .venv/bin/python scripts/evaluate_docres.py`。需要 torch、einops 和 OpenCV，实验目录内 `code/models/restormer_arch.py` 来自官方仓库，`weights/docres-mirror.pkl` 是上述镜像权重。可通过 `DOCRES_MAX_EDGE`、`DOCRES_SAMPLES`、`DOCRES_STUDY_DIR` 设置尺寸、逗号分隔样本及实验目录；输入读取 `output/scan-challenge/sources/`。脚本仅写入实验目录。
+复现：`PYTHONPATH=src .venv/bin/python scripts/research/evaluate_docres.py`。需要 torch、einops 和 OpenCV，实验目录内 `code/models/restormer_arch.py` 来自官方仓库，`weights/docres-mirror.pkl` 是上述镜像权重。可通过 `DOCRES_MAX_EDGE`、`DOCRES_SAMPLES`、`DOCRES_STUDY_DIR` 设置尺寸、逗号分隔样本及实验目录；输入读取 `output/scan-challenge/sources/`。脚本仅写入实验目录。
 
 后续需要在原尺寸彩色图表上验证，并评估利用模型估计光照、保留原始高分辨率笔画的方案。中文混排去手写则需要标注样本衡量误删和残留。

@@ -29,7 +29,7 @@
 ```sh
 PYTHONPATH=src .venv/bin/python -m pytest tests/test_scan_pale_ink.py tests/test_scan_enhancement.py tests/test_scanner_filters.py tests/test_scan_corners.py tests/test_scan_previews.py tests/test_scan_restoration.py tests/test_scan_formats.py tests/test_scan_erase_enhancement.py tests/test_handwriting_removal.py -q
 node --test tests/test_scan_state.cjs tests/test_scan_upload_formats.cjs
-PYTHONPATH=src .venv/bin/python scripts/evaluate_scan_filters.py --output output/camscanner-implementation-20261108/regression
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_scan_filters.py --output output/camscanner-implementation-20261108/regression
 ```
 
 实际网页服务已验证使用新版；刷新页面并重新扫描，或重新导入原图即可试用。旧导出图片不会自动更新。

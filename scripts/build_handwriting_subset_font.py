@@ -88,8 +88,6 @@ def build_pixel_glyph(
     scaled_width = ink_width * scale_x
     left_bearing = max(0, round((advance - scaled_width) / 2))
     left_ink = int(points[:, 1].min())
-    top_ink = int(points[:, 0].min())
-    bottom_ink = int(points[:, 0].max() + 1)
     line_bottom = line_box["y"] + line_box["height"]
 
     for row_index, row in enumerate(bitmap):

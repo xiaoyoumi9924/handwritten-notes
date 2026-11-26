@@ -11,7 +11,7 @@
 同一样本的五种滤镜使用相同自动裁边结果。未检测到边框时保留全图。
 
 ```sh
-PYTHONPATH=src .venv/bin/python scripts/evaluate_scan_filters.py
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_scan_filters.py
 PYTHONPATH=src .venv/bin/python -m pytest tests/test_scanner_filters.py -q
 ```
 
@@ -44,7 +44,7 @@ PYTHONPATH=src .venv/bin/python -m pytest tests/test_scanner_filters.py -q
 可复现检测工具：
 
 ```sh
-python scripts/evaluate_handwriting_detector.py --model /path/to/best.pt
+python scripts/research/evaluate_handwriting_detector.py --model /path/to/best.pt
 ```
 
 需要单独实验环境安装 ultralytics。工具仅导出检测框和置信度，不擦除内容。
@@ -76,7 +76,7 @@ CPU 推理暖启动每张约 0.8～0.9 秒，首次含载入约 2.3 秒（本机
 复现：
 
 ```sh
-PYTHONPATH=src .venv/bin/python scripts/evaluate_handwriting_removal.py --sources output/handwriting-removal/sources
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_handwriting_removal.py --sources output/handwriting-removal/sources
 ```
 
 结果在 `output/handwriting-removal/results/`。还需要独立中文混排试卷、公式、表格、重叠笔迹和实拍阴影样本验证，不能称为稳定版。
@@ -90,7 +90,7 @@ PYTHONPATH=src .venv/bin/python scripts/evaluate_handwriting_removal.py --source
 复现：
 
 ```sh
-PYTHONPATH=src .venv/bin/python scripts/challenge_handwriting_removal.py
+PYTHONPATH=src .venv/bin/python scripts/research/challenge_handwriting_removal.py
 ```
 
 5 张已有原图分别生成原始、渐变阴影（亮度倍率从 0.35 到 1.0）和旋转 4 度的输入；数学题额外生成 2 倍尺寸版本。共 16 个输入、32 个新旧算法输出。变换是合成压力测试，不代表新增的真实拍摄样本；放大也不增加真实图像细节。

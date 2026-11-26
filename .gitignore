@@ -21,6 +21,6 @@ examples/cooling_rate.md
 dist/
 build/
 *.egg-info/
-
-
-# Third-party fonts are kept locally but excluded from public distribution.
+.DS_Store
+# PyInstaller writes these spec files on each build (desktop/build.py passes all options).
+*.spec

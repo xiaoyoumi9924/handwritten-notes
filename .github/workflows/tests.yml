@@ -8,14 +8,31 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m pip install ruff==0.17.6
+      - run: ruff check src tests scripts desktop
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: python -m pip install -r requirements-ci.lock -r requirements-test.lock
-      - run: PYTHONPATH=src python -m pytest tests -q -p no:cacheprovider
-      - run: |
+      # pythonpath / cache options come from [tool.pytest.ini_options] in pyproject.toml.
+      - run: python -m pytest -q
+      - name: Run Node tests
+        shell: bash
+        run: |
           for test in tests/*.cjs; do node "$test"; done

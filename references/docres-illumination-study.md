@@ -9,9 +9,9 @@
 运行：
 
 ```sh
-PYTHONPATH=src .venv/bin/python scripts/evaluate_docres.py
-PYTHONPATH=src .venv/bin/python scripts/evaluate_docres_illumination.py
-PYTHONPATH=src .venv/bin/python scripts/evaluate_docres_color_blend.py
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_docres.py
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_docres_illumination.py
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_docres_color_blend.py
 ```
 
 第一步需要本机已放置的模型源码与权重，设置方法见 `docres-local-evaluation.md`。对比图和指标保存在 `output/docres-illumination-study/`。`*-comparison.jpg` 依次是原图、当前去阴影、低分辨率模型输出和光照图增强；`*-hybrid-comparison.jpg` 是原图、当前去阴影、颜色混合试验。

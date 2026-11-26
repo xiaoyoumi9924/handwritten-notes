@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import logging
 import hashlib
 import math
 import random
 import re
 import string
-import sys
 import unicodedata
 from math import ceil as _ceil
 from collections import OrderedDict
@@ -18,6 +18,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .config import HandwritingConfig, color
 from .sdt_renderer import SdtTrajectoryStore, TrajectoryStyle, font_glyph_strokes, render_strokes
+from .paths import PROJECT_ROOT
+
+logger = logging.getLogger(__name__)
 
 try:
     from handright import Template, handwrite
@@ -26,7 +29,6 @@ except Exception:  # pragma: no cover - dependency fallback
     handwrite = None
 
 
-PROJECT_ROOT = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
 FONT_EXTENSIONS = {".ttf", ".otf", ".ttc"}
 DEFAULT_SYSTEM_FONT_CANDIDATES = (
     "C:/Windows/Fonts/simkai.ttf",
@@ -232,6 +234,7 @@ class HandwritingEngine:
             try:
                 image = self._render_with_handright(text, size_px, max_width, seed, math=math)
             except Exception:
+                logger.debug("Handright rendering failed; falling back to Pillow", exc_info=True)
                 image = self._render_with_pillow(text, size_px, max_width, seed, math=math, corrections=corrections)
             baseline = self._estimated_rendered_baseline(text, size_px, image, math=math)
         else:

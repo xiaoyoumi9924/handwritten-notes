@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from markdown_to_handwrite.scanner import ScanService
 from markdown_to_handwrite.scan_restoration import normalize_scan_edits, restore_regions, draw_scan_marks

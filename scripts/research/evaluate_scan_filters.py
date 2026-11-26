@@ -1,6 +1,6 @@
 """Render real scan samples through the production filter path for visual QA.
 
-PYTHONPATH=src .venv/bin/python scripts/evaluate_scan_filters.py
+PYTHONPATH=src .venv/bin/python scripts/research/evaluate_scan_filters.py
 Supply --sources for a different local image directory. Samples are QA data,
 not bundled application assets; see references/scan-filter-research.md.
 """

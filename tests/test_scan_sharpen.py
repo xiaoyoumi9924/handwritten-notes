@@ -3,7 +3,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import cv2
 import numpy as np
 from PIL import Image,ImageDraw,ImageFilter
 from markdown_to_handwrite.scanner import ScanService,process_scan_image
