@@ -31,8 +31,10 @@ class DesktopExport:
         if not source.is_relative_to(self.output) or not source.is_file():
             raise ValueError('导出文件不存在，请重新生成。')
         name = Path(filename).name
-        if name != filename or not name or Path(name).suffix.lower() != source.suffix.lower():
+        if name != filename or not name:
             raise ValueError('导出文件名无效。')
+        if source.suffix and Path(name).suffix.lower() != source.suffix.lower():
+            name = f'{name}{source.suffix}'
         destination = self.window.create_file_dialog(webview.FileDialog.SAVE, save_filename=name)
         if not destination:
             return {'cancelled': True}

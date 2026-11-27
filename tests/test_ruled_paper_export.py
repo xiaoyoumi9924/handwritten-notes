@@ -90,6 +90,7 @@ class RuledPaperExportTests(unittest.TestCase):
         config.page.dpi = 96
         config.background.style = 'image'
         config.background.image = 'background/提取的红线纸.png'
+        config.background.photo_simulation = 'off'
         config.handwriting.correction_probability = 10
         renderer = ReportRenderer(config)
         top = renderer._paper_rules[0]
@@ -144,6 +145,27 @@ class RuledPaperExportTests(unittest.TestCase):
         angles = [mark["angle"] for mark in renderer._placed_corrections]
         self.assertTrue(any(angle == 0 for angle in angles))
         self.assertTrue(any(1.5 <= abs(angle) <= 5 for angle in angles))
+        for mark in renderer._placed_corrections:
+            x0, y0, x1, y1 = mark["original"]
+            a, b, c, d = mark["rewrite"]
+            src_cx, src_cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+            for bx0, by0, bx1, by1 in renderer._page_line_bands[mark["page"]]:
+                if bx0 <= src_cx <= bx1 and by0 <= src_cy <= by1:
+                    continue
+                self.assertTrue(c <= bx0 or a >= bx1 or d <= by0 or b >= by1)
+
+    def test_punctuation_preserves_handwritten_quotes_and_period_when_westernizing(self):
+        config = ReportConfig()
+        config.handwriting.preserve_chinese_punctuation = False
+        config.handwriting.handwritten_quotes = True
+        config.handwriting.handwritten_punctuation = True
+        renderer = ReportRenderer(config)
+        converted = renderer._punctuation("同一个“的”字、测试结果；结束。")
+        self.assertIn("“", converted)
+        self.assertIn("”", converted)
+        self.assertIn("。", converted)
+        self.assertIn("、", converted)
+        self.assertIn(";", converted)
 
     def test_pdf_embeds_exact_rgb_pixels_and_page_size(self):
         page = Image.new('RGB', (120, 170), '#ad3b4f')

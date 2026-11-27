@@ -1347,7 +1347,7 @@ class ScanService:
                 pages[0].save(output_path, format="JPEG", quality=94, optimize=True)
             else:
                 pages[0].save(output_path, format="PNG", compress_level=3)
-            return {"url": f"/output/scans/exports/{filename}", "filename": filename}
+            return {"url": f"/output/scans/exports/{filename}", "filename": f"智能扫描结果.{file_format}"}
         filename = f"scan-{export_id}.zip"
         image_extension = "jpg" if file_format == "jpg" else "png"
         with zipfile.ZipFile(export_root / filename, "w", zipfile.ZIP_DEFLATED) as package:

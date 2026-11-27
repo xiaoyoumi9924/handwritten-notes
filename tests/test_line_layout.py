@@ -21,6 +21,7 @@ class LineLayoutTests(unittest.TestCase):
         config.background.paper_color = "#ffffff"
         config.background.auto_discover = False
         config.background.draw_margin_line = False
+        config.background.photo_simulation = "off"
         config.handwriting.prefer_handright = False
         config.handwriting.sdt_trajectory_enabled = False
         config.handwriting.second_layer_enabled = False

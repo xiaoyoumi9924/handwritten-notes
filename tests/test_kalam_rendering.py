@@ -40,8 +40,8 @@ def test_kalam_controls_affect_exported_english():
     normal_renderer = ReportRenderer(config)
     normal = normal_renderer.render(parse_markdown(text))
     assert not normal_renderer._placed_corrections
-    assert ImageChops.difference(corrected[0], normal[0]).getbbox()
+    assert ImageChops.difference(corrected[0].convert('RGB'), normal[0].convert('RGB')).getbbox()
 
     config.handwriting.position_disorder = 80
     disordered = ReportRenderer(config).render(parse_markdown(text))
-    assert ImageChops.difference(normal[0], disordered[0]).getbbox()
+    assert ImageChops.difference(normal[0].convert('RGB'), disordered[0].convert('RGB')).getbbox()

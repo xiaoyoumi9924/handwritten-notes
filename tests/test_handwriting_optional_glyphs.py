@@ -27,7 +27,7 @@ def test_photo_glyph_is_used_for_chinese_in_text_and_math():
 
 def test_reference_punctuation_preserves_font_outline(tmp_path):
     config = HandwritingConfig(reference_glyph_path=str(tmp_path), uniform_ink_enabled=True,
-                               reference_punctuation_font=True)
+                               reference_punctuation_font=True, handwritten_punctuation=False)
     engine = HandwritingEngine(config)
     with patch('markdown_to_handwrite.handwriting.font_glyph_strokes', side_effect=AssertionError('punctuation should use font outline')):
         with patch.object(engine, '_normalize_glyph_ink', wraps=engine._normalize_glyph_ink) as normalize:

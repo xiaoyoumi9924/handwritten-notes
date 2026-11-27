@@ -435,6 +435,7 @@ class ReportRuleRenderingTests(unittest.TestCase):
         config.background.auto_discover = False
         config.background.style = "plain"
         config.background.draw_margin_line = False
+        config.background.photo_simulation = "off"
         config.handwriting.prefer_handright = False
         config.layout.show_page_numbers = False
         report = ReportRenderer(config)

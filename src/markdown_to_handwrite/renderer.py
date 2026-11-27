@@ -35,6 +35,8 @@ from .markdown_parser import (
 from .typography import westernize_punctuation
 from .page_store import DiskPages
 from .paths import PROJECT_ROOT
+from .photo_sim import simulate_photo_page
+from .sketch_chart import is_sketch_code_block, render_sketch_block
 
 BACKGROUND_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
@@ -52,7 +54,22 @@ class _RichLine:
 
 class ReportRenderer:
     def _punctuation(self, text: str) -> str:
-        return text if self.config.handwriting.preserve_chinese_punctuation else westernize_punctuation(text)
+        if self.config.handwriting.preserve_chinese_punctuation:
+            return text
+        preserved: list[tuple[str, str]] = []
+        if self.config.handwriting.handwritten_quotes:
+            preserved.extend((("\ue001", "“"), ("\ue002", "”")))
+        if self.config.handwriting.handwritten_punctuation:
+            preserved.extend((("\ue003", "。"), ("\ue004", "、")))
+        if not preserved:
+            return westernize_punctuation(text)
+        masked = text
+        for token, char in preserved:
+            masked = masked.replace(char, token)
+        masked = westernize_punctuation(masked)
+        for token, char in preserved:
+            masked = masked.replace(token, char)
+        return masked
 
     def __init__(self, config: ReportConfig, base_dir: str | Path = ".", *, max_total_pixels: int | None = None,
                  page_store_dir: Path | None = None):
@@ -81,6 +98,7 @@ class ReportRenderer:
         self.formula_renderer = FormulaRenderer(self.engine, seed=config.handwriting.seed)
         self.pages = DiskPages(page_store_dir) if page_store_dir is not None else []
         self._page_rules: list[list[int]] = []
+        self._page_line_bands: list[list[tuple[int, int, int, int]]] = []
         self._pending_corrections: list[tuple[int, dict]] = []
         self._placed_corrections: list[dict] = []
         self.warnings: list[dict[str, str]] = []
@@ -182,7 +200,25 @@ class ReportRenderer:
         elif isinstance(self.pages, DiskPages):
             self.pages.spill()
         self._draw_pending_corrections()
+        self._apply_photo_simulation()
         return self.pages
+
+    def _apply_photo_simulation(self) -> None:
+        mode = self.config.background.photo_simulation
+        if mode == "off":
+            return
+        for page_index in range(len(self.pages)):
+            simulated = simulate_photo_page(
+                self.pages[page_index],
+                mode,
+                seed=self.config.handwriting.seed,
+                page_index=page_index,
+                is_photo_background=self.config.background.style == "image",
+            )
+            if isinstance(self.pages, DiskPages):
+                self.pages.save(page_index, simulated)
+            else:
+                self.pages[page_index] = simulated
 
     def save_pdf(self, output_path: str | Path, *, page_png_archive: str | Path | None = None) -> Path:
         from .page_edits import save_pages_pdf
@@ -200,6 +236,7 @@ class ReportRenderer:
         self.y = self.margin_top
         self._paper_rules = self._detect_paper_rules()
         self._page_rules.append(list(self._paper_rules))
+        self._page_line_bands.append([])
         self._last_paper_rule = -1
         self._last_rule_flow_end = self.margin_top
 
@@ -833,6 +870,7 @@ class ReportRenderer:
                 cursor_x += visual.width
             image = image.resize((max_width, line.height), Image.Resampling.BICUBIC)
             self.page.alpha_composite(image, (round(x), round(y)))
+            self._record_line_band(x, y, max_width, line)
             return
         if align == "center":
             x += max(0, (max_width - line.width) // 2)
@@ -843,6 +881,17 @@ class ReportRenderer:
             self.page.alpha_composite(image, (round(cursor_x), round(y + line.baseline - item_baseline)))
             self._queue_image_corrections(image, cursor_x, y + line.baseline - item_baseline)
             cursor_x += image.width
+        self._record_line_band(x, y, max(0, round(cursor_x - x)), line)
+
+    def _record_line_band(self, x: float, y: float, width: int, line: _RichLine) -> None:
+        if width <= 0 or line.height <= 0 or not self._page_line_bands:
+            return
+        font_px = line.font_size_px or line.height
+        band_top = max(round(y), round(y + line.baseline - font_px * 0.78))
+        band_bottom = min(round(y + line.height), round(y + line.baseline + font_px * 0.14))
+        if band_bottom <= band_top:
+            band_top, band_bottom = round(y), round(y + line.height)
+        self._page_line_bands[-1].append((round(x), band_top, round(x + width), band_bottom))
 
     def _queue_image_corrections(self, image, x, y, scale_x=1.0):
         marks = transform_correction_marks(image.info.get("correction_marks", []), x, y, scale_x)
@@ -866,9 +915,16 @@ class ReportRenderer:
             occupied = Image.fromarray(cv2.dilate(
                 np.asarray(occupied), np.ones((gap * 2 + 1, gap * 2 + 1), dtype=np.uint8)))
             rules = self._page_rules[page_index]
+            line_bands = self._page_line_bands[page_index] if page_index < len(self._page_line_bands) else []
             top_limit = rules[0] + gap if rules else self.margin_top
             for mark in pending:
                 x, y, width, height = mark["x"], mark["y"], mark["width"], mark["height"]
+                source_cx, source_cy = x + width / 2.0, y + height / 2.0
+                other_bands = [
+                    band for band in line_bands
+                    if not (band[0] - gap <= source_cx <= band[2] + gap and band[1] - gap <= source_cy <= band[3] + gap)
+                ]
+                band_gap = max(gap, round(height * 0.12))
                 rewrite = mark["rewrite"]
                 angle = mark.get("angle", 0.0)
                 if angle:
@@ -907,6 +963,13 @@ class ReportRenderer:
                     # The original's rectangle is excluded even if its strokes
                     # happen to leave a tempting hole inside the character.
                     if cx < x + width + gap and cx + rw > x - gap and cy < y + height + gap and cy + rh > y - gap:
+                        continue
+                    # Never tuck a rewrite into an adjacent line's body band
+                    # (e.g., directly beneath a flat "一" on the row above).
+                    if any(
+                        cx < bx1 + gap and cx + rw > bx0 - gap and cy < by1 + band_gap and cy + rh > by0 - band_gap
+                        for bx0, by0, bx1, by1 in other_bands
+                    ):
                         continue
                     if occupied.crop(box).getbbox() is not None:
                         continue
@@ -1050,6 +1113,35 @@ class ReportRenderer:
         self.y += gap
 
     def _draw_code(self, block: CodeBlock) -> None:
+        if is_sketch_code_block(block.language):
+            try:
+                sketch = render_sketch_block(
+                    block.language,
+                    block.text,
+                    self.content_w,
+                    self.engine,
+                    ink_color=self.config.handwriting.ink_color,
+                    base_font_px=pt_to_px(self.config.handwriting.body_font_pt, self.dpi),
+                    seed=f"{self.config.handwriting.seed}:{len(self.pages)}:{self.y}",
+                )
+            except Exception:
+                sketch = None
+            if sketch is not None:
+                pad = mm_to_px(3.0, self.dpi)
+                max_h = max(120, self.bottom_limit - self.margin_top - pad)
+                if sketch.height > max_h:
+                    scale = max_h / sketch.height
+                    sketch = sketch.resize(
+                        (max(1, round(sketch.width * scale)), max_h),
+                        Image.Resampling.LANCZOS,
+                    )
+                self._ensure_space(sketch.height + pad)
+                x = self.margin_left + max(0, (self.content_w - sketch.width) // 2)
+                self.page.alpha_composite(sketch, (x, self.y))
+                if self._page_line_bands:
+                    self._page_line_bands[-1].append((x, self.y, x + sketch.width, self.y + sketch.height))
+                self.y += sketch.height + pad
+                return
         size = pt_to_px(self.config.handwriting.code_font_pt, self.dpi)
         line_h = round(size * self.config.handwriting.line_spacing)
         pad = mm_to_px(2.0, self.dpi)

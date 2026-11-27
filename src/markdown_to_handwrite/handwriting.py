@@ -631,16 +631,21 @@ class HandwritingEngine:
                 x += self._sample_character_advance(char, size_px, rand, math=math)
                 continue
             if self.config.handwritten_quotes and not math and char in "“”":
-                quote_width = max(4, round(size_px * 0.30))
-                quote_height = max(4, round(size_px * 0.22))
-                left = round(size_px * 0.055)
-                top = font.getmetrics()[0] - round(size_px * 0.88)
+                quote_width = max(5, round(size_px * 0.34))
+                quote_height = max(5, round(size_px * 0.25))
+                left = round(size_px * (0.04 if char == "“" else 0.02))
+                top = font.getmetrics()[0] - round(size_px * 0.86)
                 bbox = (left, top, left + quote_width, top + quote_height)
             if self.config.handwritten_punctuation and not math and char in "。、":
-                left = round(size_px * 0.06)
-                top = font.getmetrics()[0] - round(size_px * 0.22)
-                symbol_size = max(5, round(size_px * (0.16 if char == "。" else 0.19)))
-                bbox = (left, top, left + symbol_size, top + symbol_size)
+                left = round(size_px * 0.05)
+                symbol_size = max(7, round(size_px * (0.27 if char == "。" else 0.21)))
+                bottom = font.getmetrics()[0] - round(size_px * 0.01)
+                bbox = (left, bottom - symbol_size, left + symbol_size, bottom)
+            if char == "." and not math:
+                dot_size = max(4, round(size_px * 0.11))
+                left = max(0, round((bbox[0] + bbox[2] - dot_size) / 2))
+                bottom = font.getmetrics()[0] - round(size_px * 0.01)
+                bbox = (left, bottom - dot_size, left + dot_size, bottom)
             reference_period = bool(not math and char == '。' and self.reference_glyph_path
                                     and self.config.reference_punctuation_font and not self.config.handwritten_punctuation)
             if reference_period:
@@ -677,16 +682,40 @@ class HandwritingEngine:
             if glyph is None and strokes is None:
                 strokes = font_glyph_strokes(font_path, char)
             if self.config.handwritten_quotes and not math and char in "“”":
-                # Two short slanted pen strokes at the top of the character cell.
-                direction = 1 if char == "“" else -1
-                strokes = tuple(np.array([[x + direction * 0.12, 0.0], [x, 0.45], [x - direction * 0.08, 1.0]], dtype=np.float32) for x in (0.0, 0.8))
+                # Two curved handwritten quotation ticks ("66" for “, "99" for ”).
+                if char == "“":
+                    base = np.array(
+                        [[0.34, 0.02], [0.16, 0.22], [0.06, 0.54], [0.14, 0.86], [0.30, 0.96]],
+                        dtype=np.float32,
+                    )
+                else:
+                    base = np.array(
+                        [[0.06, 0.04], [0.24, 0.14], [0.32, 0.44], [0.22, 0.76], [0.04, 0.98]],
+                        dtype=np.float32,
+                    )
+                strokes = (base, base + np.array([0.56, 0.0], dtype=np.float32))
                 glyph = None
             if self.config.handwritten_punctuation and not math and char in "。、":
                 if char == "。":
-                    # A small, slightly uneven loop with an imperfect join.
-                    strokes = (np.array([[0.66, 0.08], [0.35, 0.10], [0.13, 0.29], [0.10, 0.58], [0.26, 0.83], [0.52, 0.91], [0.78, 0.77], [0.87, 0.51], [0.78, 0.29], [0.57, 0.18], [0.40, 0.25]], dtype=np.float32),)
+                    # A natural, slightly uneven hand-drawn circle with a soft join.
+                    strokes = (
+                        np.array(
+                            [
+                                [0.64, 0.08], [0.40, 0.06], [0.19, 0.18], [0.08, 0.40],
+                                [0.09, 0.65], [0.23, 0.85], [0.47, 0.93], [0.72, 0.86],
+                                [0.89, 0.67], [0.92, 0.43], [0.80, 0.21], [0.60, 0.11],
+                                [0.45, 0.16],
+                            ],
+                            dtype=np.float32,
+                        ),
+                    )
                 else:
-                    strokes = (np.array([[0.0, 0.0], [0.32, 0.26], [0.65, 0.61], [0.8, 1.0]], dtype=np.float32),)
+                    strokes = (
+                        np.array([[0.05, 0.05], [0.34, 0.28], [0.64, 0.62], [0.88, 0.95]], dtype=np.float32),
+                    )
+                glyph = None
+            if char == "." and not math:
+                strokes = (np.array([[0.42, 0.38], [0.56, 0.50], [0.48, 0.62]], dtype=np.float32),)
                 glyph = None
             if char == "1" and self.config.handwritten_digit_one:
                 strokes = (np.array([[0.14, 0.0], [0.12, 0.2], [0.09, 0.4], [0.06, 0.6], [0.03, 0.8], [0.0, 1.0]], dtype=np.float32),)
@@ -700,11 +729,16 @@ class HandwritingEngine:
             if glyph is not None:
                 pass
             elif strokes:
+                stroke_pen_width = pen_width
+                if not math and char == "。" and self.config.handwritten_punctuation:
+                    stroke_pen_width = pen_width * 1.05
+                elif not math and char == ".":
+                    stroke_pen_width = pen_width * 1.15
                 glyph = render_strokes(
                     strokes,
                     glyph_width,
                     glyph_height,
-                    pen_width * (2.0 if char == "。" and self.config.handwritten_punctuation and not math else 1.0),
+                    stroke_pen_width,
                     self.ink,
                     np.random.default_rng(_stable_seed(seed, index, char, "trajectory")),
                     style,
@@ -758,7 +792,34 @@ class HandwritingEngine:
             )
             image.alpha_composite(glyph, (glyph_x, glyph_y))
             if corrections and not math:
-                self._draw_correction(image, glyph, glyph_x, glyph_y, char, size_px, seed, index)
+                rewrite_glyph = None
+                if strokes and _is_cjk_ideograph(char) and self.config.correction_probability > 0:
+                    # Peek whether this character will be corrected before rendering an independent stroke sample.
+                    probe = random.Random(_stable_seed(seed, index, char, "correction"))
+                    if probe.random() < self.config.correction_probability / 100:
+                        rewrite_style = TrajectoryStyle(
+                            rotation_sigma_deg=max(1.2, style.rotation_sigma_deg * 1.8),
+                            coordinate_jitter=max(0.55, style.coordinate_jitter * 1.35),
+                            jitter_correlation=style.jitter_correlation,
+                            width_jitter=max(0.08, style.width_jitter * 1.25),
+                            taper=style.taper,
+                            supersample=style.supersample,
+                        )
+                        rewrite_glyph = render_strokes(
+                            strokes,
+                            glyph_width,
+                            glyph_height,
+                            pen_width,
+                            self.ink,
+                            np.random.default_rng(_stable_seed(seed, index, char, "correction-rewrite")),
+                            rewrite_style,
+                            em_size=size_px,
+                        )
+                        rewrite_glyph = self._normalize_glyph_ink(rewrite_glyph)
+                self._draw_correction(
+                    image, glyph, glyph_x, glyph_y, char, size_px, seed, index,
+                    rewrite_glyph=rewrite_glyph,
+                )
             x += self._sample_character_advance(char, size_px, rand, math=math)
         cropped, _, crop_top = _crop_alpha_with_offset(image, pad=4)
         rendered_baseline = round(baseline - crop_top)
@@ -995,7 +1056,8 @@ class HandwritingEngine:
         return _crop_alpha(image, pad=4)
 
     def _draw_correction(self, image: Image.Image, glyph: Image.Image, x: int, y: int,
-                         char: str, size: int, seed: int, index: int, latin_word: bool = False) -> None:
+                         char: str, size: int, seed: int, index: int, latin_word: bool = False,
+                         rewrite_glyph: Image.Image | None = None) -> None:
         # Correct Chinese characters and whole Latin words; skip punctuation and numbers.
         if not latin_word and not _is_cjk_ideograph(char):
             return
@@ -1007,10 +1069,18 @@ class HandwritingEngine:
             return
         left, top, right, bottom = box
         width, height = right - left, bottom - top
-        # Prepare a full replacement at 85% size. Page-level placement chooses
-        # a separate, unoccupied position after all text has been laid out.
-        rewrite = glyph.crop(box)
-        rewrite = rewrite.resize((max(1, round(width * .85)), max(1, round(height * .85))), Image.Resampling.LANCZOS)
+        # Prepare an independently sampled replacement at ~85% size so it does
+        # not read as a mechanical shrunk copy of the struck-out character.
+        source_glyph = rewrite_glyph if rewrite_glyph is not None else glyph
+        source_box = source_glyph.getchannel("A").getbbox() or box
+        rewrite = source_glyph.crop(source_box)
+        aspect_rng = random.Random(_stable_seed(seed, index, char, "rewrite-aspect"))
+        scale_x = 0.85 * aspect_rng.uniform(0.96, 1.04)
+        scale_y = 0.85 * aspect_rng.uniform(0.96, 1.04)
+        rewrite = rewrite.resize(
+            (max(1, round(width * scale_x)), max(1, round(height * scale_y))),
+            Image.Resampling.LANCZOS,
+        )
         # Recover a little pen weight lost during downsampling, without changing
         # the ink color or opacity relative to the surrounding handwriting.
         rewrite.putalpha(_adjust_stroke_weight(rewrite.getchannel("A"), min(.45, size * .005)))

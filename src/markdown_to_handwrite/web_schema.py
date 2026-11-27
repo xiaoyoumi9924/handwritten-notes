@@ -214,6 +214,8 @@ _DEFAULT_HANDWRITING = ReportConfig().handwriting
 
 STYLE_PRESETS: dict[str, dict[str, Any]] = {
     "formal": {
+        "handwriting.handwritten_quotes": True,
+        "handwriting.handwritten_punctuation": True,
         "handwriting.math_jitter_scale": 0.08,
         "handwriting.perturb_theta_sigma": 0.003,
         "handwriting.math_perturb_y_sigma_ratio": 0.008,
@@ -234,6 +236,8 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
         "handwriting.dry_brush_min_opacity": 0.90,
     },
     "natural": {
+        "handwriting.handwritten_quotes": _DEFAULT_HANDWRITING.handwritten_quotes,
+        "handwriting.handwritten_punctuation": _DEFAULT_HANDWRITING.handwritten_punctuation,
         "handwriting.math_jitter_scale": _DEFAULT_HANDWRITING.math_jitter_scale,
         "handwriting.perturb_theta_sigma": _DEFAULT_HANDWRITING.perturb_theta_sigma,
         "handwriting.math_perturb_y_sigma_ratio": _DEFAULT_HANDWRITING.math_perturb_y_sigma_ratio,
@@ -254,6 +258,8 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
         "handwriting.dry_brush_min_opacity": _DEFAULT_HANDWRITING.dry_brush_min_opacity,
     },
     "casual": {
+        "handwriting.handwritten_quotes": True,
+        "handwriting.handwritten_punctuation": True,
         "handwriting.math_jitter_scale": 0.45,
         "handwriting.perturb_theta_sigma": 0.014,
         "handwriting.math_perturb_y_sigma_ratio": 0.028,
@@ -292,6 +298,7 @@ def _config_paths(value: Any, prefix: str = "") -> set[str]:
 
 # 内部笔迹配置保留给本地配置使用，不单独显示在侧栏。
 INTERNAL_CONFIG_PATHS = frozenset({
+    "background.photo_simulation",
     "handwriting.reference_glyph_path", "handwriting.reference_glyph_overrides_path", "handwriting.reference_override_weight_match", "handwriting.uniform_ink_enabled",
     "handwriting.reference_preserve_stroke_weight", "handwriting.reference_punctuation_font", "handwriting.reference_rotation_sigma_deg", "handwriting.reference_scale_sigma_ratio", "handwriting.reference_glyph_exclude", "handwriting.reference_latin_f_outline", "handwriting.math_inline_scale",
     "handwriting.math_stroke_weight_scale", "handwriting.math_display_left_aligned",

@@ -34,6 +34,7 @@ class BackgroundConfig:
     dot_gap_mm: float = 5.0  # 点阵纸相邻点的间距，单位 mm。
     dot_radius_px: int = 1  # 点阵圆点半径，单位输出像素。
     draw_margin_line: bool = True  # 是否绘制左侧红色页边参考线。
+    photo_simulation: str = "scan"  # 物理纸面与自然阴影模拟：off、scan 或 photo（默认 scan）。
 
 
 @dataclass
@@ -104,8 +105,8 @@ class HandwritingConfig:
     legible_decimal_point: bool = False  # 强化数字中的小数点。
     latin_word_corrections: bool = False  # 按英文单词生成勾画与重写。
     handwritten_digit_one: bool = False  # 正文和公式使用手写数字 1。
-    handwritten_punctuation: bool = False  # 为中文句号和顿号使用手写笔画。
-    handwritten_quotes: bool = False  # 中文双引号使用适配笔画。
+    handwritten_punctuation: bool = True  # 为中文句号和顿号使用手写笔画。
+    handwritten_quotes: bool = True  # 中文双引号使用适配笔画。
     natural_one: bool = False  # 为“一”提供更自然的横画空间。
     correction_probability: float = 4.0  # 正文汉字随机涂改概率，单位百分比。
     seed: int | str | None = 2026  # 全局随机种子；相同值生成可复现结果，None 会作为空种子稳定复现。

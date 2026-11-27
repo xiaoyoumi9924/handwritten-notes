@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -160,33 +161,53 @@ def render_strokes(
         varied_strokes.append(xy)
         varied_widths.append(max(0.35, stroke_width) * np.clip(pressure, 0.62, 1.38))
 
-    mask = Image.new("L", (width * supersample, height * supersample), 0)
-    draw = ImageDraw.Draw(mask)
+    # OpenCV LINE_AA with 4-bit subpixel precision and round endcaps renders
+    # smooth tapered polylines without per-vertex disc calls; 2x supersampling
+    # provides half-pixel width steps at a fraction of Pillow's 3x cost.
+    scale = 2 if supersample > 1 else 1
+    shift = 4
+    coord_scale = scale * (1 << shift)
+    canvas = np.zeros((height * scale, width * scale), dtype=np.uint8)
     for stroke, widths in zip(varied_strokes, varied_widths):
-        points = stroke * supersample
-        line_points = points.tolist()
-        pen_widths = np.maximum(1, np.rint(widths * supersample).astype(int))
-        if len(points) == 1:
-            _draw_disc(draw, points[0], pen_widths[0])
+        fixed_pts = np.rint(stroke * coord_scale).astype(np.int32)
+        pen_widths = np.maximum(1, np.rint(widths * scale).astype(np.int32))
+        if len(fixed_pts) == 1:
+            radius = max(1, int(round(int(pen_widths[0]) * (1 << shift) / 2.0)))
+            cv2.circle(
+                canvas,
+                (int(fixed_pts[0, 0]), int(fixed_pts[0, 1])),
+                radius,
+                255,
+                thickness=-1,
+                lineType=cv2.LINE_AA,
+                shift=shift,
+            )
             continue
-        for index in range(len(points) - 1):
-            segment_width = max(1, round((pen_widths[index] + pen_widths[index + 1]) / 2))
-            p0 = line_points[index]
-            p1 = line_points[index + 1]
-            draw.line((p0, p1), fill=255, width=segment_width)
-            _draw_disc(draw, points[index], segment_width)
-        _draw_disc(draw, points[-1], pen_widths[-1])
-    if supersample > 1:
-        mask = mask.resize((width, height), Image.Resampling.LANCZOS)
+        seg_widths = np.maximum(1, (pen_widths[:-1] + pen_widths[1:] + 1) // 2)
+        run_start = 0
+        seg_count = len(seg_widths)
+        while run_start < seg_count:
+            run_width = int(seg_widths[run_start])
+            run_end = run_start + 1
+            while run_end < seg_count and int(seg_widths[run_end]) == run_width:
+                run_end += 1
+            segment_poly = fixed_pts[run_start : run_end + 1]
+            cv2.polylines(
+                canvas,
+                [segment_poly],
+                isClosed=False,
+                color=255,
+                thickness=run_width,
+                lineType=cv2.LINE_AA,
+                shift=shift,
+            )
+            run_start = run_end
+    if scale > 1:
+        canvas = cv2.resize(canvas, (width, height), interpolation=cv2.INTER_AREA)
+    mask = Image.fromarray(canvas, mode="L")
     result = Image.new("RGBA", (width, height), ink)
     result.putalpha(mask)
     return result
-
-
-def _draw_disc(draw: ImageDraw.ImageDraw, point: np.ndarray, width: int) -> None:
-    radius = max(1, width) / 2.0
-    x, y = point
-    draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
 
 
 def _fit_strokes(

@@ -9,11 +9,13 @@ import json
 import logging
 import math
 import mimetypes
+import os
 import re
 import secrets
 import shutil
 import threading
 import tempfile
+import time
 import webbrowser
 import sys
 import zipfile
@@ -22,7 +24,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 from PIL import Image, ImageColor
 
@@ -34,6 +36,7 @@ from .page_edits import apply_page_edits, comment_image, normalize_page_edits, s
 from .page_store import DiskPages
 from .renderer import PROJECT_ROOT, ReportRenderer
 from .scanner import MAX_SCAN_BYTES, ScanService, validate_scan_id
+from .markdown_export import MarkdownExportService
 from .web_schema import (  # noqa: F401 - re-exported for existing callers of web.py
     CONFIG_SECTIONS,
     INTERNAL_CONFIG_PATHS,
@@ -47,7 +50,6 @@ from .web_schema import (  # noqa: F401 - re-exported for existing callers of we
 STATIC_ROOT = Path(__file__).resolve().parent / "webui"
 OUTPUT_ROOT = PROJECT_ROOT / "output" / "webui"
 LOCAL_FONT_DIR = Path.home() / "妙笔工坊" / "fonts"
-LOCAL_FONT_PRESETS = {"yunyan": "云烟体.ttf", "liguofu": "李国夫手写体.ttf"}
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_DOCX_BYTES = 5 * 1024 * 1024
 MAX_SCAN_REQUEST_BYTES = (MAX_SCAN_BYTES * 4 // 3) + (256 * 1024)
@@ -95,6 +97,9 @@ POST_ROUTES: dict[str, PostRoute] = {
     "/api/import-docx": PostRoute("_post_import_docx", "Word 文档导入失败，请确认文件没有损坏。"),
     "/api/edit": PostRoute("_post_edit", "页面编辑失败，请重新生成手稿后重试。"),
     "/api/render": PostRoute("_post_render", "生成失败，请检查内容、字体和背景配置。"),
+    "/api/history": PostRoute("_post_history_add", "导出记录保存失败，请稍后重试。"),
+    "/api/history/delete": PostRoute("_post_history_delete", "删除导出记录失败，请稍后重试。"),
+    "/api/markdown/export": PostRoute("_post_markdown_export", "Markdown 文档导出失败，请检查内容后重试。"),
 }
 
 
@@ -282,47 +287,6 @@ def _font_presets() -> dict[str, dict[str, Any]]:
             if name != preset_name:
                 for key in fields:
                     preset.setdefault(key, getattr(_DEFAULT_HANDWRITING, key.split(".", 1)[1]))
-    outline_fields = {
-        "font_path": None,
-        "latin_font_path": None,
-        "math_font_path": None,
-        "math_font_pt": 18.0,
-        "math_inline_scale": 1.02,
-        "math_match_body_ink": True,
-        "math_wrap_long": True,
-        "math_straight_equals": True,
-        "math_handwritten_greek": True,
-        "math_display_left_aligned": True,
-        "math_jitter_scale": 0.42,
-        "math_rule_tilt_ratio": 0.07,
-        "math_rule_wobble_ratio": 0.035,
-        "math_rule_jitter_ratio": 0.035,
-        "latin_upright_correction_deg": 0.0,
-        "sdt_trajectory_enabled": False,
-        "sdt_trajectory_path": None,
-        "reference_glyph_path": None,
-        "reference_glyph_overrides_path": None,
-        "reference_override_weight_match": False,
-        "uniform_ink_enabled": False,
-        "handwritten_digit_one": False,
-        "handwritten_punctuation": False,
-        "preserve_chinese_punctuation": True,
-        "correction_probability": 0.0,
-        "position_disorder": 0.0,
-        "prefer_handright": False,
-    }
-    for name, filename in LOCAL_FONT_PRESETS.items():
-        path = LOCAL_FONT_DIR / filename
-        if not path.is_file():
-            continue
-        for preset in presets.values():
-            for key in outline_fields:
-                preset.setdefault(f"handwriting.{key}", getattr(_DEFAULT_HANDWRITING, key))
-        presets[name] = {
-            **presets["formal"],
-            **{f"handwriting.{key}": value for key, value in outline_fields.items()},
-            "handwriting.font_path": str(path.resolve()),
-        }
     return presets
 
 
@@ -365,6 +329,8 @@ def validate_config(config: ReportConfig) -> None:
         raise ValueError("上下边距之和不能超过页面高度。")
     if config.background.style not in {"plain", "lined", "grid", "dot", "image"}:
         raise ValueError("不支持的背景样式。")
+    if config.background.photo_simulation not in {"off", "scan", "photo"}:
+        raise ValueError("不支持的实拍质感模式。")
     for value in (
         config.background.paper_color,
         config.background.line_color,
@@ -564,7 +530,7 @@ class RenderService:
             if is_edited:
                 docx_path = export_pages_as_docx(pages, edited_docx, width_mm, height_mm, page_png_archive=image_path)
             else:
-                edited_docx.unlink(missing_ok=True)
+                # Keep any previously exported edited DOCX on disk so earlier history links stay valid.
                 docx_path = source_docx
             return {
                 "jobId": job_id,
@@ -593,11 +559,139 @@ def _safe_child(root: Path, relative: str) -> Path | None:
         return None
 
 
+MAX_HISTORY_RECORDS = 500
+
+
+class ExportHistoryStore:
+    """Thread-safe persistent export history stored alongside generated outputs."""
+
+    def __init__(self, output_root: Path = OUTPUT_ROOT):
+        self.output_root = output_root
+        self.store_path = output_root / "export-history.json"
+        self.lock = threading.Lock()
+
+    def _read_unlocked(self) -> list[dict[str, Any]]:
+        if not self.store_path.is_file():
+            return []
+        try:
+            data = json.loads(self.store_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [item for item in data if isinstance(item, dict)]
+
+    def _write_unlocked(self, records: list[dict[str, Any]]) -> None:
+        self.output_root.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.output_root,
+                prefix=".export-history-",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                json.dump(records, handle, ensure_ascii=False, indent=2)
+            os.replace(temporary, self.store_path)
+            temporary = None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    def _output_file_for_url(self, url: str) -> Path | None:
+        if not isinstance(url, str):
+            return None
+        parsed = urlsplit(url)
+        if parsed.scheme or parsed.netloc or not parsed.path.startswith("/output/"):
+            return None
+        relative = unquote(parsed.path.removeprefix("/output/"))
+        if not relative:
+            return None
+        return _safe_child(self.output_root, relative)
+
+    def _with_availability(self, record: dict[str, Any]) -> dict[str, Any]:
+        target = self._output_file_for_url(record.get("url", ""))
+        return {**record, "available": bool(target is not None and target.is_file())}
+
+    def list_records(self) -> list[dict[str, Any]]:
+        with self.lock:
+            records = self._read_unlocked()
+        return [self._with_availability(item) for item in records]
+
+    def add_record(self, payload: dict[str, Any]) -> dict[str, Any]:
+        name = payload.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("导出文件名不能为空。")
+        clean_name = Path(name.strip()).name[:200]
+        if not clean_name:
+            raise ValueError("导出文件名无效。")
+
+        url = payload.get("url")
+        if not isinstance(url, str) or self._output_file_for_url(url) is None:
+            raise ValueError("导出文件地址无效。")
+
+        source = payload.get("source")
+        if source not in {"text", "scan", "markdown"}:
+            raise ValueError("导出记录来源无效。")
+
+        raw_pages = payload.get("pages", 1)
+        if isinstance(raw_pages, bool) or not isinstance(raw_pages, int) or raw_pages < 1 or raw_pages > 10000:
+            raise ValueError("导出页数无效。")
+
+        raw_time = payload.get("time")
+        if raw_time is None:
+            timestamp = int(time.time() * 1000)
+        elif isinstance(raw_time, bool) or not isinstance(raw_time, (int, float)) or not math.isfinite(raw_time) or raw_time < 0:
+            raise ValueError("导出时间无效。")
+        else:
+            timestamp = int(raw_time)
+
+        raw_id = payload.get("id")
+        if isinstance(raw_id, str) and raw_id.strip() and len(raw_id.strip()) <= 64:
+            record_id = raw_id.strip()
+        else:
+            record_id = f"{timestamp}-{secrets.token_hex(6)}"
+
+        record = {
+            "id": record_id,
+            "name": clean_name,
+            "url": url,
+            "source": source,
+            "pages": raw_pages,
+            "time": timestamp,
+        }
+        with self.lock:
+            records = self._read_unlocked()
+            if not any(item.get("id") == record_id for item in records):
+                records.insert(0, record)
+                records.sort(key=lambda item: item.get("time", 0), reverse=True)
+                del records[MAX_HISTORY_RECORDS:]
+                self._write_unlocked(records)
+        return self._with_availability(record)
+
+    def delete_record(self, record_id: Any) -> bool:
+        if not isinstance(record_id, str) or not record_id.strip():
+            raise ValueError("导出记录编号无效。")
+        target_id = record_id.strip()
+        with self.lock:
+            records = self._read_unlocked()
+            filtered = [item for item in records if item.get("id") != target_id]
+            deleted = len(filtered) != len(records)
+            if deleted:
+                self._write_unlocked(filtered)
+        return deleted
+
+
 class WebApp:
     def __init__(self, output_root: Path = OUTPUT_ROOT):
         self.csrf_token = secrets.token_urlsafe(32)
         self.render_service = RenderService(output_root)
         self.scan_service = ScanService(output_root / "scans")
+        self.markdown_export_service = MarkdownExportService(output_root)
+        self.history_store = ExportHistoryStore(output_root)
 
     def handler_class(self) -> type[BaseHTTPRequestHandler]:
         app = self
@@ -618,6 +712,8 @@ class WebApp:
                     self._send_json({"status": "ok"})
                 elif path == "/api/bootstrap":
                     self._send_json({**build_bootstrap(), "csrfToken": app.csrf_token})
+                elif path == "/api/history":
+                    self._send_json({"records": app.history_store.list_records()})
                 elif path.startswith("/api/examples/"):
                     self._serve_example(path.removeprefix("/api/examples/"))
                 elif path.startswith("/output/"):
@@ -745,6 +841,23 @@ class WebApp:
                 if not isinstance(markdown, str) or not markdown.strip():
                     raise ValueError("请输入要生成的 Markdown 内容。")
                 return app.render_service.render(markdown, payload.get("config", {}))
+
+            def _post_history_add(self, _path: str) -> dict[str, Any]:
+                payload = self._read_json()
+                return {"record": app.history_store.add_record(payload)}
+
+            def _post_history_delete(self, _path: str) -> dict[str, Any]:
+                payload = self._read_json()
+                return {"deleted": app.history_store.delete_record(payload.get("id"))}
+
+            def _post_markdown_export(self, _path: str) -> dict[str, Any]:
+                payload = self._read_json()
+                return app.markdown_export_service.export(
+                    payload.get("markdown", ""),
+                    payload.get("format", "docx"),
+                    title=str(payload.get("title", "") or ""),
+                    normalize_ai=bool(payload.get("normalizeAi", True)),
+                )
 
             def _read_json(self, maximum_bytes: int = MAX_REQUEST_BYTES) -> dict[str, Any]:
                 length = int(self.headers.get("Content-Length", "0"))

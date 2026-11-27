@@ -2,7 +2,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const DRAFT_STORAGE_KEY = "markdown-to-handwrite-draft-v1";
 const SCAN_SESSION_KEY = "markdown-to-handwrite-scan-session-v1";
-const PRESET_NAMES = { formal: "纸间清风体", personal_v6: "游丝细行体", anjingchen: "行云映墨体", yunyan: "云烟体", liguofu: "李国夫手写体", shaohua: "平方韶华体", caveat: "Caveat", kalam: "Kalam" };
+const PRESET_NAMES = { formal: "纸间清风体", personal_v6: "游丝细行体", anjingchen: "行云映墨体", shaohua: "平方韶华体", caveat: "Caveat", kalam: "Kalam" };
 const SAMPLE_PAGE_COUNT = 3;
 const MAX_SCAN_FILE_BYTES = 18 * 1024 * 1024;
 const RED_LINED_PAPER = "background/提取的红线纸.png";
@@ -35,8 +35,9 @@ const state = {
   files: { pdf: null, docx: null },
   outputFormat: "image",
   page: 0,
-  zoom: 0.96,
+  zoom: 0.88,
   rendering: false,
+  exporting: false,
   renderStartedAt: 0,
   renderTimer: null,
   toastTimer: null,
@@ -115,7 +116,6 @@ function persistDraft() {
       caveatTableInkVersion: 1,
       caveatMathInkVersion: 2,
       caveatCorrectionVersion: 1,
-      localFontMathVersion: 3,
       paperLayoutVersion: state.paperLayoutVersion,
       savedAt: Date.now(),
     }));
@@ -550,7 +550,7 @@ function markChanged() {
 
 function updateStyleSelection() {
   $("#font-preset").value = state.selectedPreset || "custom";
-  $(".preset-monogram").textContent = ({ personal_v6: "游", anjingchen: "行", yunyan: "云", liguofu: "李", shaohua: "韶", caveat: "C", kalam: "K" })[state.selectedPreset] || "纸";
+  $(".preset-monogram").textContent = ({ personal_v6: "游", anjingchen: "行", shaohua: "韶", caveat: "C", kalam: "K" })[state.selectedPreset] || "纸";
   $("#font-preset-name").textContent = PRESET_NAMES[state.selectedPreset] || "自定义笔迹";
   $$('[data-font-option]').forEach((option) => option.setAttribute("aria-selected", String(option.dataset.fontOption === state.selectedPreset)));
   $$("[data-preset]").forEach((button) => {
@@ -1184,21 +1184,28 @@ async function savePageEdits() {
 function setActiveModule(module) {
   state.module = module;
   const scanning = module === "scan";
+  const markdowning = module === "markdown";
   document.body.dataset.module = module;
   $("#text-workspace").hidden = module !== "text";
+  $("#markdown-workspace").hidden = !markdowning;
   $("#scan-workspace").hidden = !scanning;
   $("#history-workspace").hidden = module !== "history";
   $("#nav-history").classList.toggle("active", module === "history");
   $("#nav-history").setAttribute("aria-current", module === "history" ? "page" : "false");
   $("#mobile-history").textContent = module === "history" ? "返回转换" : "导出记录";
-  if (module === "history") renderHistory();
+  if (module === "history") refreshHistory();
   $("#nav-text").classList.toggle("active", module === "text");
+  $("#nav-markdown").classList.toggle("active", markdowning);
   $("#nav-scan").classList.toggle("active", scanning);
   $("#nav-text").setAttribute("aria-current", module === "text" ? "page" : "false");
+  $("#nav-markdown").setAttribute("aria-current", markdowning ? "page" : "false");
   $("#nav-scan").setAttribute("aria-current", scanning ? "page" : "false");
   const mobileSwitch = $("#mobile-module-switch");
-  mobileSwitch.setAttribute("aria-label", scanning ? "切换到文本转换" : "切换到智能扫描");
-  $("#mobile-module-switch span").textContent = scanning ? "文本转换" : "智能扫描";
+  const mobileToText = scanning || markdowning;
+  const mobileTarget = mobileToText ? "文本转换" : "智能扫描";
+  mobileSwitch.querySelector("svg").innerHTML = $(mobileToText ? "#nav-text svg" : "#nav-scan svg").innerHTML;
+  mobileSwitch.setAttribute("aria-label", `切换到${mobileTarget}`);
+  $("#mobile-module-switch span").textContent = mobileTarget;
   const pageTitle = $("#page-title");
   if (pageTitle) pageTitle.textContent = scanning ? "智能扫描" : "手写体转换";
   const pageSubtitle = $("#page-subtitle");
@@ -1459,7 +1466,7 @@ function updateScanControls() {
   const processedCount = state.scanPages.filter(scanPageReady).length;
   $("#scan-start").disabled = !hasPages || state.scanProcessing;
   $("#scan-start span").textContent = processedCount === state.scanPages.length && hasPages ? "重新扫描" : "扫描图片";
-  $("#scan-export").disabled = !hasPages || processedCount !== state.scanPages.length || state.scanProcessing;
+  $("#scan-export").disabled = !hasPages || processedCount !== state.scanPages.length || state.scanProcessing || state.exporting;
   $("#scan-export-dock").disabled = $("#scan-export").disabled;
   $("#scan-rotate").disabled = !hasPages || state.scanProcessing;
   $("#scan-zoom-in").disabled = !hasPages || state.scanProcessing || state.scanZoom >= 2;
@@ -1836,11 +1843,13 @@ async function finishScanCrop(event) {
 }
 
 async function exportScans() {
-  if (!state.scanPages.length || state.scanProcessing) return;
+  if (!state.scanPages.length || state.scanProcessing || state.exporting) return;
   if (!state.scanPages.every(scanPageReady)) {
     showToast("请先开始扫描", "处理完所有图片后即可导出。", true);
     return;
   }
+  state.exporting = true;
+  updateScanControls();
   try {
     const result = await scanRequest("/api/scan/export", {
       scanIds: state.scanPages.map((page) => page.scanId),
@@ -1849,10 +1858,13 @@ async function exportScans() {
     });
     const saved = await saveOutputFile(result.url, result.filename);
     if (!saved) return;
-    addExportRecord({name: saved, url: result.url, source: "scan", pages: state.scanPages.length});
+    await addExportRecord({name: saved, url: result.url, source: "scan", pages: state.scanPages.length});
     showToast("文件已导出", saved);
   } catch (error) {
     showToast("导出失败", error.message || "请重试。", true);
+  } finally {
+    state.exporting = false;
+    updateScanControls();
   }
 }
 
@@ -1892,8 +1904,8 @@ function syncMainExportButton() {
 }
 
 async function saveTextExport() {
-  if (state.editing || state.rendering) {
-    showToast("正在保存页面", "请稍候再导出。");
+  if (state.editing || state.rendering || state.exporting) {
+    showToast(state.exporting ? "正在导出文件" : "正在保存页面", "请稍候再试。");
     return;
   }
   if (!state.pages.length) {
@@ -1905,23 +1917,29 @@ async function saveTextExport() {
     showToast("导出文件未就绪", "请重新生成手稿后再试。", true);
     return;
   }
-  if (!window.pywebview?.api?.save_export && typeof window.showSaveFilePicker !== "function") {
-    showToast("当前浏览器不支持选择保存位置", "请使用最新版 Chrome 或 Edge 打开此页面后导出。", true);
-    return;
-  }
   const formats = {
     pdf: { filename: "手写文稿.pdf", description: "PDF 文档", mime: "application/pdf", extension: ".pdf" },
     docx: { filename: "手写文稿.docx", description: "Word 文档", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", extension: ".docx" },
     image: { filename: "手写文稿图片.zip", description: "图片压缩包", mime: "application/zip", extension: ".zip" },
   };
   const option = formats[format];
+  state.exporting = true;
   try {
     if (window.pywebview?.api?.save_export) {
       if (hasPendingPageEdits() && !(await savePageEdits())) return;
       const url = state.files[format];
       const saved = await saveOutputFile(url, option.filename);
       if (!saved) return;
-      addExportRecord({ name: saved, url, source: "text", pages: state.pages.length });
+      await addExportRecord({ name: saved, url, source: "text", pages: state.pages.length });
+      showToast("导出成功", `已保存 ${saved}`);
+      return;
+    }
+    if (typeof window.showSaveFilePicker !== "function") {
+      if (hasPendingPageEdits() && !(await savePageEdits())) return;
+      const url = state.files[format];
+      const saved = await saveOutputFile(url, option.filename);
+      if (!saved) return;
+      await addExportRecord({ name: saved, url, source: "text", pages: state.pages.length });
       showToast("导出成功", `已保存 ${saved}`);
       return;
     }
@@ -1943,10 +1961,12 @@ async function saveTextExport() {
       await writable.abort().catch(() => {});
       throw error;
     }
-    addExportRecord({ name: handle.name, url, source: "text", pages: state.pages.length });
+    await addExportRecord({ name: handle.name, url, source: "text", pages: state.pages.length });
     showToast("导出成功", `已保存 ${handle.name}`);
   } catch (error) {
     if (error.name !== "AbortError") showToast("导出失败", error.message || "请检查保存权限后重试。", true);
+  } finally {
+    state.exporting = false;
   }
 }
 
@@ -1955,12 +1975,27 @@ async function saveOutputFile(url, filename) {
     const result = await window.pywebview.api.save_export(url, filename);
     return result.cancelled ? null : result.name;
   }
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
+  const response = await fetch(url);
+  if (!response.ok) {
+    let message = "导出文件不存在或已失效，请重新生成后再试。";
+    try {
+      const payload = await response.json();
+      if (payload?.error) message = payload.error;
+    } catch {}
+    throw new Error(message);
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
   return filename;
 }
 
@@ -2079,11 +2114,16 @@ function closePanels() {
 function bindEvents() {
   bindScanCorners();
   $("#nav-text").addEventListener("click", () => setActiveModule("text"));
+  $("#nav-markdown").addEventListener("click", () => setActiveModule("markdown"));
   $("#nav-scan").addEventListener("click", () => setActiveModule("scan"));
   $("#nav-history").addEventListener("click", () => setActiveModule("history"));
   $("#mobile-history").addEventListener("click", () => setActiveModule(state.module === "history" ? "text" : "history"));
   initHistory();
-  $("#mobile-module-switch").addEventListener("click", () => setActiveModule(state.module === "scan" ? "text" : "scan"));
+  initMarkdownWorkspace();
+  $("#mobile-markdown").addEventListener("click", () => setActiveModule("markdown"));
+  $("#mobile-module-switch").addEventListener("click", () => setActiveModule(
+    state.module === "text" ? "scan" : "text",
+  ));
   $("#scan-pick").addEventListener("click", () => $("#scan-files").click());
   $("#scan-files").addEventListener("change", async (event) => {
     await uploadScanFiles(event.target.files);
@@ -2486,31 +2526,14 @@ async function initialize() {
     state.sections = bootstrap.sections;
     state.presets = bootstrap.presets;
     state.assets = bootstrap.assets;
-    const localFontOptions = $$("[data-local-font]");
     for (const button of $$('[data-font-option]')) {
       const name = button.dataset.fontOption;
       const option = $(`#font-preset option[value="${name}"]`);
       option.disabled = button.disabled = !Object.hasOwn(state.presets, name);
-      if (button.hasAttribute("data-local-font")) option.hidden = button.hidden = button.disabled;
     }
-    const migrateFontPreset = draft?.preset === "moxu" ||
-      localFontOptions.some(button => button.dataset.fontOption === draft?.preset && button.disabled);
-    const migrateLocalFontMath = draft?.config && (draft.localFontMathVersion || 0) < 3 &&
-      localFontOptions.some(button => button.dataset.fontOption === draft.preset && !button.disabled);
-    if (migrateLocalFontMath) {
-      const target = state.presets[draft.preset];
-      const previous = { math_handwritten_greek: false };
-      if ((draft.localFontMathVersion || 0) < 2) Object.assign(previous, {
-        math_inline_scale: draft.localFontMathVersion ? 1.1 : 1,
-        math_display_left_aligned: false, math_jitter_scale: 0.08, math_rule_tilt_ratio: 0.015,
-        math_rule_wobble_ratio: 0.003, math_rule_jitter_ratio: 0.020 });
-      if (!draft.localFontMathVersion) Object.assign(previous, { math_font_pt: 16,
-        math_match_body_ink: false, math_wrap_long: false, math_straight_equals: false });
-      for (const [key, value] of Object.entries(previous)) {
-        if (state.config.handwriting[key] === value) state.config.handwriting[key] = target[`handwriting.${key}`];
-      }
-    }
+    const migrateFontPreset = ["moxu", "yunyan", "liguofu"].includes(draft?.preset);
     if (migrateFontPreset) state.config.handwriting = clone(state.defaults.handwriting);
+    state.config.background.photo_simulation = state.defaults.background.photo_simulation;
     if (!draft?.config || migrateFontPreset) applyPreset("formal", false, false);
     else {
       state.selectedPreset = Object.hasOwn(state.presets, draft.preset) ? draft.preset : null;
@@ -2541,7 +2564,7 @@ async function initialize() {
       $("#example-select").value = draftOption.value;
       $("#markdown-editor").value = draft.markdown;
       updateDocumentStats();
-      if (migrateFontSpacing || migratePaperMargin || migrateFontPreset || migrateLocalFontMath) saveDraftNow();
+      if (migrateFontSpacing || migratePaperMargin || migrateFontPreset) saveDraftNow();
     } else {
       const preferred = bootstrap.examples.find((example) => example.value === "report0.md") || bootstrap.examples[0];
       if (preferred) {
@@ -2561,44 +2584,238 @@ async function initialize() {
 initialize();
 
 const HISTORY_KEY = "handwriting-export-history-v1";
-let historySource = "all", historyPage = 1;
-function readExportRecords() { try { const data = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); return Array.isArray(data) ? data : []; } catch { return []; } }
-function saveExportRecords(records) { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(records)); } catch { showToast("记录保存失败", "浏览器存储空间不足。", true); } }
-function addExportRecord(record) { const records = readExportRecords(); records.unshift({...record, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, time: Date.now()}); saveExportRecords(records); }
-function escapeHistory(value) { const el = document.createElement("span"); el.textContent = String(value ?? ""); return el.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;'); }
-function historyFormat(name) { const ext = name.split(".").pop().toUpperCase(); return ext === "DOCX" ? "WORD" : ext === "JPEG" ? "JPG" : ext; }
+let historySource = "all", historyPage = 1, historyRecords = [], historyMigrated = false;
+
+function readLocalExportRecords() {
+  try {
+    const data = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    return Array.isArray(data) ? data.filter((item) => item && typeof item === "object") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalExportRecords(records) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(records));
+  } catch {
+    showToast("记录保存失败", "浏览器存储空间不足。", true);
+  }
+}
+
+async function migrateLocalExportRecords(serverRecords) {
+  if (historyMigrated || !state.csrfToken) return serverRecords;
+  historyMigrated = true;
+  const legacy = readLocalExportRecords();
+  if (!legacy.length) return serverRecords;
+  const existingIds = new Set(serverRecords.map((item) => item.id));
+  let migratedAny = false;
+  for (const item of legacy) {
+    if (!item.name || !item.url || existingIds.has(item.id)) continue;
+    try {
+      const response = await fetch("/api/history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Miaobi-Token": state.csrfToken },
+        body: JSON.stringify({
+          id: item.id,
+          name: String(item.name),
+          url: String(item.url),
+          source: ["scan", "markdown"].includes(item.source) ? item.source : "text",
+          pages: Math.max(1, Number.parseInt(item.pages, 10) || 1),
+          time: Number.isFinite(Number(item.time)) ? Number(item.time) : Date.now(),
+        }),
+      });
+      if (response.ok) migratedAny = true;
+    } catch {}
+  }
+  try { localStorage.removeItem(HISTORY_KEY); } catch {}
+  if (!migratedAny) return serverRecords;
+  const refreshed = await fetch("/api/history");
+  if (!refreshed.ok) return serverRecords;
+  const payload = await refreshed.json();
+  return Array.isArray(payload.records) ? payload.records : serverRecords;
+}
+
+async function refreshHistory() {
+  try {
+    const response = await fetch("/api/history");
+    if (!response.ok) throw new Error("无法加载导出记录。");
+    const payload = await response.json();
+    let records = Array.isArray(payload.records) ? payload.records : [];
+    records = await migrateLocalExportRecords(records);
+    historyRecords = records;
+  } catch {
+    historyRecords = readLocalExportRecords();
+  }
+  renderHistory();
+}
+
+async function addExportRecord(record) {
+  const entry = {
+    name: String(record?.name || "未命名文件"),
+    url: String(record?.url || ""),
+    source: ["scan", "markdown"].includes(record?.source) ? record.source : "text",
+    pages: Math.max(1, Number.parseInt(record?.pages, 10) || 1),
+    time: Date.now(),
+  };
+  try {
+    const response = await fetch("/api/history", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Miaobi-Token": state.csrfToken },
+      body: JSON.stringify(entry),
+    });
+    if (!response.ok) throw new Error("记录保存失败");
+    const payload = await response.json();
+    if (payload.record) {
+      historyRecords = [payload.record, ...historyRecords.filter((item) => item.id !== payload.record.id)];
+      if (state.module === "history") renderHistory();
+      return;
+    }
+  } catch {}
+  const fallback = { ...entry, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, available: true };
+  const local = readLocalExportRecords();
+  local.unshift(fallback);
+  saveLocalExportRecords(local);
+  historyRecords = [fallback, ...historyRecords];
+  if (state.module === "history") renderHistory();
+}
+
+async function deleteExportRecord(id) {
+  try {
+    const response = await fetch("/api/history/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Miaobi-Token": state.csrfToken },
+      body: JSON.stringify({ id }),
+    });
+    if (!response.ok) throw new Error("删除失败");
+  } catch {
+    saveLocalExportRecords(readLocalExportRecords().filter((item) => item.id !== id));
+  }
+  historyRecords = historyRecords.filter((item) => item.id !== id);
+  renderHistory();
+}
+
+function escapeHistory(value) {
+  const el = document.createElement("span");
+  el.textContent = String(value ?? "");
+  return el.innerHTML.replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function extractFormatFromPath(value) {
+  const clean = String(value || "").split(/[?#]/)[0];
+  const base = clean.split("/").pop() || "";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0 || dot === base.length - 1) return "";
+  const ext = base.slice(dot + 1).toUpperCase();
+  if (!/^[A-Z0-9]{1,8}$/.test(ext)) return "";
+  return ext === "DOCX" ? "WORD" : ext === "JPEG" ? "JPG" : ext;
+}
+
+function historyFormat(name, url = "") {
+  return extractFormatFromPath(name) || extractFormatFromPath(url) || "FILE";
+}
+
+function formatHistoryTime(timestamp) {
+  const numeric = Number(timestamp);
+  if (!Number.isFinite(numeric) || numeric <= 0) return "—";
+  const date = new Date(numeric);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
 function renderHistory() {
-  const records = readExportRecords();
-  $("#history-text-count").innerHTML = `<span class="history-count-number">${records.filter(r => r.source === "text").length}</span> <small>条导出记录</small>`;
-  $("#history-scan-count").innerHTML = `<span class="history-count-number">${records.filter(r => r.source === "scan").length}</span> <small>条导出记录</small>`;
-  const format = $("#history-format").value, time = $("#history-time").value, query = $("#history-search").value.trim().toLowerCase();
-  const filtered = records.filter(r => (historySource === "all" || r.source === historySource) && (format === "all" || historyFormat(r.name) === format) && r.name.toLowerCase().includes(query) && (time === "all" || (time === "today" ? new Date(r.time).toDateString() === new Date().toDateString() : Date.now() - r.time < (time === "week" ? 7 : 30) * 86400000)));
-  const size = Number($("#history-page-size").value), pages = Math.max(1, Math.ceil(filtered.length / size)); historyPage = Math.min(historyPage, pages);
+  const records = historyRecords;
+  $("#history-text-count").innerHTML = `<span class="history-count-number">${records.filter((r) => r.source === "text").length}</span> <small>条导出记录</small>`;
+  const mdCountEl = $("#history-markdown-count");
+  if (mdCountEl) mdCountEl.innerHTML = `<span class="history-count-number">${records.filter((r) => r.source === "markdown").length}</span> <small>条导出记录</small>`;
+  $("#history-scan-count").innerHTML = `<span class="history-count-number">${records.filter((r) => r.source === "scan").length}</span> <small>条导出记录</small>`;
+  const format = $("#history-format").value;
+  const time = $("#history-time").value;
+  const query = $("#history-search").value.trim().toLowerCase();
+  const todayString = new Date().toDateString();
+  const now = Date.now();
+  const filtered = records.filter((r) => {
+    const name = String(r?.name || "未命名文件");
+    const fmt = historyFormat(name, r?.url);
+    const ts = Number(r?.time);
+    const matchesTime = time === "all" || (
+      Number.isFinite(ts) && (
+        time === "today"
+          ? new Date(ts).toDateString() === todayString
+          : now - ts < (time === "week" ? 7 : 30) * 86400000
+      )
+    );
+    return (historySource === "all" || r.source === historySource)
+      && (format === "all" || fmt === format)
+      && name.toLowerCase().includes(query)
+      && matchesTime;
+  });
+  const size = Number($("#history-page-size").value) || 10;
+  const pages = Math.max(1, Math.ceil(filtered.length / size));
+  historyPage = Math.min(historyPage, pages);
   const rows = filtered.slice((historyPage - 1) * size, historyPage * size);
-  $("#history-rows").innerHTML = rows.map(r => `<tr><td><div class="history-file"><span class="history-file-icon ${r.source === "scan" ? "scan" : ""}">${escapeHistory(historyFormat(r.name))}</span><span><strong>${escapeHistory(r.name)}</strong><small>${r.pages || 1} ${r.source === "scan" ? "张图片" : "页"}</small></span></div></td><td>${r.source === "scan" ? "智能扫描" : "文本转换"}</td><td><span class="history-format">${escapeHistory(historyFormat(r.name))}</span></td><td>${new Date(r.time).toLocaleString("zh-CN", {year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit"})}</td><td><span class="history-success">✓ 导出成功</span></td><td><div class="history-actions"><a href="${escapeHistory(r.url)}" download="${escapeHistory(r.name)}">下载</a><button data-delete-history="${escapeHistory(r.id)}" aria-label="删除 ${escapeHistory(r.name)} 的记录">删除</button></div></td></tr>`).join("");
+  $("#history-rows").innerHTML = rows.map((r) => {
+    const name = String(r?.name || "未命名文件");
+    const fmt = historyFormat(name, r?.url);
+    const available = r?.available !== false && Boolean(r?.url);
+    const statusBadge = available
+      ? '<span class="history-success">✓ 导出成功</span>'
+      : '<span class="history-missing">文件已失效</span>';
+    const downloadAction = available
+      ? `<a href="${escapeHistory(r.url)}" download="${escapeHistory(name)}">下载</a>`
+      : '<button type="button" class="history-download-disabled" disabled title="导出文件已被清理或不存在">已失效</button>';
+    const sourceLabel = r.source === "scan" ? "智能扫描" : r.source === "markdown" ? "MD 转换" : "文本转换";
+    const iconClass = r.source === "scan" ? "scan" : r.source === "markdown" ? "markdown" : "";
+    return `<tr><td><div class="history-file"><span class="history-file-icon ${iconClass}">${escapeHistory(fmt)}</span><span><strong>${escapeHistory(name)}</strong><small>${r.pages || 1} ${r.source === "scan" ? "张图片" : "页"}</small></span></div></td><td>${sourceLabel}</td><td><span class="history-format">${escapeHistory(fmt)}</span></td><td>${escapeHistory(formatHistoryTime(r.time))}</td><td>${statusBadge}</td><td><div class="history-actions">${downloadAction}<button type="button" data-delete-history="${escapeHistory(r.id)}" aria-label="删除 ${escapeHistory(name)} 的记录">删除</button></div></td></tr>`;
+  }).join("");
   $("#history-empty").hidden = filtered.length > 0;
   $("#history-empty-title").textContent = records.length ? "暂无符合条件的导出记录" : "暂无导出记录";
   $("#history-empty-description").textContent = records.length ? "试试调整筛选条件或搜索内容" : "导出文件后可在这里查看";
-  $("#history-summary").textContent = `显示 ${rows.length} 条记录，共 ${filtered.length} 条`; $("#history-page").textContent = historyPage; $("#history-prev").disabled = historyPage <= 1; $("#history-next").disabled = historyPage >= pages;
+  $("#history-summary").textContent = `显示 ${rows.length} 条记录，共 ${filtered.length} 条`;
+  $("#history-page").textContent = historyPage;
+  $("#history-prev").disabled = historyPage <= 1;
+  $("#history-next").disabled = historyPage >= pages;
 }
+
 function initHistory() {
-  $$('[data-history-source]').forEach(button => button.addEventListener("click", () => { historySource = button.dataset.historySource; historyPage = 1; $$('[data-history-source]').forEach(b => b.classList.toggle("active", b === button)); renderHistory(); }));
-  ["#history-format", "#history-time", "#history-search", "#history-page-size"].forEach(selector => $(selector).addEventListener("input", () => { historyPage = 1; renderHistory(); }));
-  $("#history-prev").addEventListener("click", () => { historyPage--; renderHistory(); }); $("#history-next").addEventListener("click", () => { historyPage++; renderHistory(); });
-  $("#history-rows").addEventListener("click", async event => {
+  $$('[data-history-source]').forEach((button) => button.addEventListener("click", () => {
+    historySource = button.dataset.historySource;
+    historyPage = 1;
+    $$('[data-history-source]').forEach((b) => b.classList.toggle("active", b === button));
+    renderHistory();
+  }));
+  ["#history-format", "#history-time", "#history-page-size"].forEach((selector) => {
+    const el = $(selector);
+    const onFilterChange = () => { historyPage = 1; renderHistory(); };
+    el.addEventListener("change", onFilterChange);
+    el.addEventListener("input", onFilterChange);
+  });
+  $("#history-search").addEventListener("input", () => { historyPage = 1; renderHistory(); });
+  $("#history-prev").addEventListener("click", () => { historyPage--; renderHistory(); });
+  $("#history-next").addEventListener("click", () => { historyPage++; renderHistory(); });
+  $("#history-rows").addEventListener("click", async (event) => {
     const link = event.target.closest("a[download]");
-    if (!link || !window.pywebview?.api?.save_export) return;
+    if (!link) return;
     event.preventDefault();
     try {
-      const url = new URL(link.href);
-      if (url.origin !== location.origin) throw new Error("导出文件地址无效。");
-      const saved = await saveOutputFile(url.pathname + url.search, link.download);
+      const url = new URL(link.href, location.origin);
+      if (url.origin !== location.origin || !url.pathname.startsWith("/output/")) {
+        throw new Error("导出文件地址无效。");
+      }
+      const saved = await saveOutputFile(url.pathname + url.search, link.download || "导出文件");
       if (saved) showToast("导出成功", `已保存 ${saved}`);
     } catch (error) {
-      showToast("导出失败", error.message || "请重新生成后再试。", true);
+      showToast("下载失败", error.message || "导出文件可能已被清理，请重新生成后再试。", true);
+      refreshHistory();
     }
   });
-  $("#history-rows").addEventListener("click", event => { const button = event.target.closest("[data-delete-history]"); if (!button) return; if (confirm("确定删除这条导出记录？文件本身不会被删除。")) { saveExportRecords(readExportRecords().filter(r => r.id !== button.dataset.deleteHistory)); renderHistory(); } });
+  $("#history-rows").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-delete-history]");
+    if (!button) return;
+    if (confirm("确定删除这条导出记录？文件本身不会被删除。")) {
+      await deleteExportRecord(button.dataset.deleteHistory);
+    }
+  });
 }
 
 window.addEventListener("beforeunload", (event) => {
@@ -2607,3 +2824,740 @@ window.addEventListener("beforeunload", (event) => {
     event.returnValue = "";
   }
 });
+
+
+
+// ===== Markdown Converter Workspace =====
+const MD_DRAFT_KEY = "miaobi.markdownConverterDraft.v1";
+const MD_DEFAULT_SAMPLE = `# AI 回复文档整理示例
+
+将 ChatGPT / DeepSeek / Claude 复制出来的 **Markdown 文本** 粘贴到左侧，右侧即可实时预览排版，并一键导出为原生可编辑的 **Word (.docx)** 或高清矢量 **PDF**。
+
+## 1. 功能对照表
+
+| 功能 | 说明 |
+| --- | --- |
+| 源码 / 预览 / 对照 | 支持纯源码编辑、纯文档预览与左右对照分屏 |
+| 规范 AI 公式 | 统一 AI 回复中的数学公式写法 |
+
+> 将 \`\\[...\\]\` 和 \`\\(...\\)\` 规范为 \`$$\` / \`$\`
+
+- **导出 Word / PDF**：生成原生可编辑 Word 表格与文字，或矢量可复制 PDF
+- **一键转手写稿**：将整理好的内容直接送到「文本转换」生成手写文稿
+
+## 2. 数学公式与代码块
+
+爱因斯坦质能方程 $E = mc^2$，以及高斯积分公式：
+
+$$
+\\int_{-\\infty}^{\\infty} e^{-x^2} dx = \\sqrt{\\pi}
+$$`;
+
+function escapeMdHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function normalizeAiMarkdownClient(text) {
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  // Split out fenced and inline code so literal equation markers stay intact.
+  const code = /^[^\S\n]*(`{3,})[^`\n]*\n[\s\S]*?(?:^[^\S\n]*\1`*[^\S\n]*$|(?![\s\S]))|`[^`\n]+`/gm;
+  const normalizeText = (part) => part
+    .replace(/[\u200b\u200c\u200d\ufeff]/g, "")
+    .replace(/\\\[\s*([\s\S]*?)\s*\\\]/g, (_, body) => `\n$$\n${body.trim()}\n$$\n`)
+    .replace(/\\\(\s*(.*?)\s*\\\)/g, (_, body) => `$${body.trim()}$`)
+    .replace(/\n{4,}/g, "\n\n\n");
+  let cursor = 0;
+  const parts = [];
+  for (const match of source.matchAll(code)) {
+    parts.push(normalizeText(source.slice(cursor, match.index)), match[0]);
+    cursor = match.index + match[0].length;
+  }
+  parts.push(normalizeText(source.slice(cursor)));
+  return parts.join("");
+}
+
+function formatMathPreviewHtml(tex, nesting = 0) {
+  let s = String(tex || "").trim();
+  if (nesting > 16) return escapeMdHtml(s);
+  const unwrap = (cmd, fn) => {
+    const token = "\\" + cmd + "{";
+    let guard = 0;
+    while (s.includes(token) && guard++ < 24) {
+      const idx = s.indexOf(token);
+      let pos = idx + token.length;
+      let depth = 1;
+      while (pos < s.length && depth > 0) {
+        if (s[pos] === "{") depth++;
+        else if (s[pos] === "}") depth--;
+        pos++;
+      }
+      if (depth !== 0) break;
+      const arg1 = s.slice(idx + token.length, pos - 1);
+      if (fn.length === 1) {
+        s = s.slice(0, idx) + fn(arg1) + s.slice(pos);
+      } else {
+        let p2 = pos;
+        while (p2 < s.length && /\s/.test(s[p2])) p2++;
+        if (s[p2] !== "{") break;
+        let d2 = 1;
+        let q = p2 + 1;
+        while (q < s.length && d2 > 0) {
+          if (s[q] === "{") d2++;
+          else if (s[q] === "}") d2--;
+          q++;
+        }
+        if (d2 !== 0) break;
+        const arg2 = s.slice(p2 + 1, q - 1);
+        s = s.slice(0, idx) + fn(arg1, arg2) + s.slice(q);
+      }
+    }
+  };
+  unwrap("text", (a) => a);
+  unwrap("mathrm", (a) => a);
+  unwrap("mathbf", (a) => a);
+  unwrap("frac", (a, b) => (/[+\-\s]/.test(a + b) ? `(${a})/(${b})` : `${a}/${b}`));
+  unwrap("dfrac", (a, b) => (/[+\-\s]/.test(a + b) ? `(${a})/(${b})` : `${a}/${b}`));
+
+  const syms = [
+    [/\\Rightarrow/g, "⇒"], [/\\Leftarrow/g, "⇐"], [/\\Leftrightarrow/g, "⇔"],
+    [/\\rightarrow|\\to(?![A-Za-z])/g, "→"], [/\\leftarrow/g, "←"], [/\\times(?![A-Za-z])/g, "×"],
+    [/\\(?:cdots|ldots)(?![A-Za-z])/g, "⋯"], [/\\cdot(?![A-Za-z])/g, "·"], [/\\div(?![A-Za-z])/g, "÷"], [/\\pm(?![A-Za-z])/g, "±"], [/\\leq(?![A-Za-z])|\\le(?![A-Za-z])/g, "≤"],
+    [/\\geq(?![A-Za-z])|\\ge(?![A-Za-z])/g, "≥"], [/\\neq(?![A-Za-z])|\\ne(?![A-Za-z])/g, "≠"], [/\\approx(?![A-Za-z])/g, "≈"],
+    [/\\infty(?![A-Za-z])/g, "∞"], [/\\partial(?![A-Za-z])/g, "∂"], [/\\nabla(?![A-Za-z])/g, "∇"], [/\\sum(?![A-Za-z])/g, "∑"],
+    [/\\prod(?![A-Za-z])/g, "∏"], [/\\int(?![A-Za-z])/g, "∫"], [/\\alpha(?![A-Za-z])/g, "α"], [/\beta(?![A-Za-z])/g, "β"],
+    [/\\gamma(?![A-Za-z])/g, "γ"], [/\\delta(?![A-Za-z])/g, "δ"], [/\\theta(?![A-Za-z])/g, "θ"], [/\\lambda(?![A-Za-z])/g, "λ"],
+    [/\\mu(?![A-Za-z])/g, "μ"], [/\\pi(?![A-Za-z])/g, "π"], [/\\sigma(?![A-Za-z])/g, "σ"], [/\\phi(?![A-Za-z])|\\varphi(?![A-Za-z])/g, "φ"],
+    [/\\omega(?![A-Za-z])/g, "ω"], [/\\Delta(?![A-Za-z])/g, "Δ"], [/\\Sigma(?![A-Za-z])/g, "Σ"], [/\\Omega(?![A-Za-z])/g, "Ω"],
+    [/\\left|\\right/g, ""], [/\\,|\\;|\\:|\\quad(?![A-Za-z])/g, " "],
+  ];
+  for (const [re, rep] of syms) s = s.replace(re, rep);
+  s = s.replace(/\\(sin|cos|tan|log|ln|exp|lim|max|min)(?![A-Za-z])/g, "$1");
+
+  const closingBrace = (start) => {
+    let depth = 0;
+    for (let index = start; index < s.length; index++) {
+      if (s[index] === "{") depth++;
+      if (s[index] === "}" && --depth === 0) return index;
+    }
+    return -1;
+  };
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "∫") {
+      const limits = /^∫_\{([^{}]+)\}\^\{([^{}]+)\}/.exec(s.slice(i));
+      if (limits) {
+        out += `<span class="md-integral"><span>∫</span><sup>${escapeMdHtml(limits[2])}</sup><sub>${escapeMdHtml(limits[1])}</sub></span>`;
+        i += limits[0].length - 1;
+        continue;
+      }
+    }
+    if (ch === "\\" && s.startsWith("\\sqrt{", i)) {
+      const end = closingBrace(i + 5);
+      if (end !== -1) {
+        const radicand = s.slice(i + 6, end);
+        if (/[{}^_\\]/.test(radicand)) {
+          out += `√(${formatMathPreviewHtml(radicand, nesting + 1)})`;
+        } else {
+          out += `<math><msqrt><mi>${escapeMdHtml(radicand)}</mi></msqrt></math>`;
+        }
+        i = end;
+        continue;
+      }
+    }
+    if ((ch === "^" || ch === "_") && i + 1 < s.length) {
+      const tag = ch === "^" ? "sup" : "sub";
+      if (s[i + 1] === "{") {
+        const end = closingBrace(i + 1);
+        if (end !== -1) {
+          out += `<${tag}>${formatMathPreviewHtml(s.slice(i + 2, end), nesting + 1)}</${tag}>`;
+          i = end;
+          continue;
+        }
+      }
+      out += `<${tag}>${escapeMdHtml(s[i + 1])}</${tag}>`;
+      i++;
+      continue;
+    }
+    out += escapeMdHtml(ch);
+  }
+  return out;
+}
+
+function renderMdInline(raw) {
+  const placeholders = [];
+  const stash = (html) => {
+    const key = `\u0000P${placeholders.length}\u0000`;
+    placeholders.push(html);
+    return key;
+  };
+  let text = String(raw || "");
+  text = text.replace(/`([^`]+)`/g, (_, code) => stash(`<code>${escapeMdHtml(code)}</code>`));
+  text = text.replace(/\$([^$\n]+?)\$/g, (_, math) => stash(`<span class="md-math-inline">${formatMathPreviewHtml(math)}</span>`));
+  text = text.replace(/\\\(([^)\n]+?)\\\)/g, (_, math) => stash(`<span class="md-math-inline">${formatMathPreviewHtml(math)}</span>`));
+  text = escapeMdHtml(text);
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  text = text.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+  return text.replace(/\u0000P(\d+)\u0000/g, (_, idx) => placeholders[Number(idx)] || "");
+}
+
+function renderMarkdownPreviewHtml(source) {
+  const lines = normalizeAiMarkdownClient(source).split("\n");
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    // Fenced code block
+    const fence = line.trim().match(/^(`{3,})[^`]*$/);
+    if (fence) {
+      const closingFence = new RegExp("^" + fence[1] + "`*$");
+      const buf = [];
+      i++;
+      while (i < lines.length && !closingFence.test(lines[i].trim())) {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      out.push(`<pre><code>${escapeMdHtml(buf.join("\n"))}</code></pre>`);
+      continue;
+    }
+    // Display math $$ ... $$
+    if (/^\$\$/.test(line.trim())) {
+      const trimmed = line.trim();
+      if (trimmed.length > 4 && trimmed.endsWith("$$")) {
+        out.push(`<div class="md-math-block">${formatMathPreviewHtml(trimmed.slice(2, -2))}</div>`);
+        i++;
+        continue;
+      }
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^\$\$/.test(lines[i].trim())) {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      out.push(`<div class="md-math-block">${formatMathPreviewHtml(buf.join(" "))}</div>`);
+      continue;
+    }
+    // Heading
+    const hm = line.match(/^(#{1,6})\s+(.+)$/);
+    if (hm) {
+      const lvl = hm[1].length;
+      out.push(`<h${lvl}>${renderMdInline(hm[2])}</h${lvl}>`);
+      i++;
+      continue;
+    }
+    // Horizontal rule
+    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
+      out.push("<hr/>");
+      i++;
+      continue;
+    }
+    // Table
+    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+      const splitRow = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+      const headers = splitRow(line);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        bodyRows.push(splitRow(lines[i]));
+        i++;
+      }
+      const thead = `<thead><tr>${headers.map((h) => `<th>${renderMdInline(h)}</th>`).join("")}</tr></thead>`;
+      const tbody = `<tbody>${bodyRows.map((row) => `<tr>${headers.map((_, ci) => `<td>${renderMdInline(row[ci] || "")}</td>`).join("")}</tr>`).join("")}</tbody>`;
+      out.push(`<table>${thead}${tbody}</table>`);
+      continue;
+    }
+    // Blockquote
+    if (/^\s*>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        buf.push(lines[i].replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      out.push(`<blockquote>${buf.map((l) => renderMdInline(l)).join("<br/>")}</blockquote>`);
+      continue;
+    }
+    // Unordered list
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(`<li>${renderMdInline(lines[i].replace(/^\s*[-*+]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+    // Ordered list
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+        items.push(`<li>${renderMdInline(lines[i].replace(/^\s*\d+[.)]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+    // Paragraph
+    const pLines = [line];
+    i++;
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,6}\s|\s*```|\$\$|\s*>\s?|\s*[-*+]\s+|\s*\d+[.)]\s+|\s*([-*_])\1{2,}\s*$)/.test(lines[i])
+    ) {
+      if (lines[i].includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) break;
+      pLines.push(lines[i]);
+      i++;
+    }
+    out.push(`<p>${pLines.map((l) => renderMdInline(l)).join("<br/>")}</p>`);
+  }
+  return out.join("\n");
+}
+
+function initMarkdownWorkspace() {
+  const workspace = $("#markdown-workspace");
+  const sourceEl = $("#md-source");
+  const previewEl = $("#md-preview");
+  const previewPane = $("#md-preview-pane");
+  const splitEl = $("#md-split");
+  const statsEl = $("#md-stats");
+  const sourceMirror = $("#md-source-mirror");
+  const editorFocus = $("#md-focus-editor");
+  const emptyPreview = $("#md-preview-empty");
+  const syncScroll = $("#md-sync-scroll");
+  const syncControl = $("#md-sync-control");
+  const modeButtons = $$("[data-md-mode]");
+  const exportTrigger = $("#md-export-trigger");
+  const exportMenu = $("#md-export-menu");
+  if (!sourceEl || !previewEl) return;
+
+  const saved = localStorage.getItem(MD_DRAFT_KEY);
+  sourceEl.value = saved !== null ? saved : MD_DEFAULT_SAMPLE;
+
+  const updatePreview = () => {
+    const val = sourceEl.value;
+    const sourceLines = val ? val.split("\n") : [];
+    sourceMirror.innerHTML = sourceLines.map((line, index) => {
+      const heading = /^#{1,6}(?:\s|$)/.test(line) ? " md-heading-line" : "";
+      return `<div class="md-source-line${heading}" data-line="${index + 1}">${escapeMdHtml(line)}</div>`;
+    }).join("");
+    sourceMirror.scrollTop = sourceEl.scrollTop;
+    previewEl.innerHTML = renderMarkdownPreviewHtml(val);
+    previewEl.hidden = !val.trim();
+    emptyPreview.hidden = !previewEl.hidden;
+    const chars = val.replace(/\s/g, "").length;
+    statsEl.textContent = `${chars} 字 · ${sourceLines.length} 行`;
+    try {
+      localStorage.setItem(MD_DRAFT_KEY, val);
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+  const undoButton = $("#md-undo");
+  const redoButton = $("#md-redo");
+  const undoStack = [];
+  const redoStack = [];
+  const editorSnapshot = () => ({
+    value: sourceEl.value,
+    start: sourceEl.selectionStart,
+    end: sourceEl.selectionEnd,
+    direction: sourceEl.selectionDirection,
+    scrollTop: sourceEl.scrollTop,
+  });
+  let currentEdit = editorSnapshot();
+  let previousInput = null;
+  let compositionStart = null;
+  let editGroup = null;
+
+  const updateHistoryButtons = () => {
+    undoButton.disabled = undoStack.length === 0;
+    redoButton.disabled = redoStack.length === 0;
+  };
+
+  const recordEdit = (before, inputType = "") => {
+    const after = editorSnapshot();
+    if (before.value === after.value) return;
+    const canGroup = ["insertText", "deleteContentBackward", "deleteContentForward"].includes(inputType)
+      && before.start === before.end && after.start === after.end;
+    const now = performance.now();
+    const continuesGroup = canGroup && editGroup?.type === inputType && now - editGroup.time < 650
+      && before.start === currentEdit.start;
+    if (!continuesGroup) {
+      undoStack.push(before);
+      if (undoStack.length > 100) undoStack.shift();
+    }
+    editGroup = canGroup ? { type: inputType, time: now } : null;
+    redoStack.length = 0;
+    currentEdit = after;
+    updatePreview();
+    updateHistoryButtons();
+  };
+
+  const replaceSource = (value, start = sourceEl.selectionStart, end = sourceEl.selectionEnd) => {
+    const before = editorSnapshot();
+    if (before.value === value) return;
+    sourceEl.value = value;
+    sourceEl.setSelectionRange(start, end, before.direction);
+    previousInput = null;
+    recordEdit(before);
+  };
+
+  const restoreEdit = (snapshot) => {
+    sourceEl.value = snapshot.value;
+    sourceEl.focus({ preventScroll: true });
+    sourceEl.setSelectionRange(snapshot.start, snapshot.end, snapshot.direction);
+    sourceEl.scrollTop = snapshot.scrollTop;
+    currentEdit = snapshot;
+    previousInput = null;
+    editGroup = null;
+    updatePreview();
+    updateHistoryButtons();
+  };
+
+  const moveHistory = (undo, from = editorSnapshot()) => {
+    const stack = undo ? undoStack : redoStack;
+    const destination = undo ? redoStack : undoStack;
+    const snapshot = stack.pop();
+    if (!snapshot) return false;
+    destination.push(from);
+    restoreEdit(snapshot);
+    return true;
+  };
+
+  undoButton.addEventListener("click", () => moveHistory(true));
+  redoButton.addEventListener("click", () => moveHistory(false));
+  workspace.addEventListener("keydown", (event) => {
+    if (event.isComposing || compositionStart || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+    if (event.target !== sourceEl && event.target.closest("input, textarea, select, [contenteditable]")) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z" && !(event.ctrlKey && key === "y")) return;
+    event.preventDefault();
+    const undo = key === "z" && !event.shiftKey;
+    if (!(undo ? undoStack : redoStack).length) return;
+    if (splitEl.dataset.view === "preview") setView("split");
+    moveHistory(undo);
+  });
+  sourceEl.addEventListener("beforeinput", (event) => {
+    if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+      if (event.cancelable) {
+        event.preventDefault();
+        moveHistory(event.inputType === "historyUndo");
+      }
+      return;
+    }
+    previousInput = editorSnapshot();
+  });
+  sourceEl.addEventListener("input", (event) => {
+    if (event.isComposing || compositionStart) return;
+    if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+      if (!moveHistory(event.inputType === "historyUndo", currentEdit)) restoreEdit(currentEdit);
+      return;
+    }
+    recordEdit(previousInput ?? currentEdit, event.inputType);
+    previousInput = null;
+  });
+  sourceEl.addEventListener("scroll", () => { sourceMirror.scrollTop = sourceEl.scrollTop; });
+  sourceEl.addEventListener("compositionstart", () => {
+    compositionStart = editorSnapshot();
+    sourceEl.parentElement.classList.add("md-composing");
+  });
+  sourceEl.addEventListener("compositionend", () => {
+    sourceEl.parentElement.classList.remove("md-composing");
+    recordEdit(compositionStart ?? currentEdit);
+    compositionStart = null;
+    previousInput = null;
+  });
+  updatePreview();
+  updateHistoryButtons();
+
+  let syncingTarget = null;
+  const syncPosition = (from, to) => {
+    if (syncingTarget === from || splitEl.dataset.view !== "split" || !syncScroll.checked) return;
+    const range = from.scrollHeight - from.clientHeight;
+    if (range <= 0) return;
+    const position = (from.scrollTop / range) * Math.max(0, to.scrollHeight - to.clientHeight);
+    if (Math.abs(position - to.scrollTop) < 1) return;
+    syncingTarget = to;
+    to.scrollTop = position;
+    requestAnimationFrame(() => { syncingTarget = null; });
+  };
+  const syncPreview = () => syncPosition(sourceEl, previewPane);
+  sourceEl.addEventListener("scroll", syncPreview);
+  previewPane.addEventListener("scroll", () => syncPosition(previewPane, sourceEl));
+  syncScroll.addEventListener("change", syncPreview);
+
+  const setView = (mode) => {
+    splitEl.dataset.view = mode;
+    syncScroll.disabled = mode !== "split";
+    syncControl.classList.toggle("md-sync-disabled", syncScroll.disabled);
+    editorFocus.setAttribute("aria-pressed", String(mode === "source"));
+    modeButtons.forEach((button) => {
+      const active = button.dataset.mdMode === mode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    if (mode === "split") requestAnimationFrame(syncPreview);
+  };
+  setView(matchMedia("(max-width: 980px)").matches ? "source" : "split");
+  modeButtons.forEach((button) => {
+    button.addEventListener("click", () => setView(button.dataset.mdMode));
+  });
+
+  let previousEditorView = "split";
+  editorFocus.addEventListener("click", () => {
+    const current = splitEl.dataset.view;
+    if (current === "source") {
+      setView(previousEditorView);
+    } else {
+      previousEditorView = current;
+      setView("source");
+      sourceEl.focus();
+    }
+  });
+
+  const divider = $("#md-divider");
+  const setSplitWidth = (width) => {
+    const value = Math.min(70, Math.max(30, Math.round(width * 10) / 10));
+    splitEl.style.setProperty("--md-left", `${value}%`);
+    divider.setAttribute("aria-valuenow", String(value));
+  };
+  divider.addEventListener("pointerdown", (event) => {
+    if (event.button === 0) divider.setPointerCapture(event.pointerId);
+  });
+  divider.addEventListener("pointermove", (event) => {
+    if (!divider.hasPointerCapture(event.pointerId)) return;
+    const rect = splitEl.getBoundingClientRect();
+    setSplitWidth((event.clientX - rect.left - (parseFloat(getComputedStyle(splitEl).columnGap) / 2)) / rect.width * 100);
+  });
+  divider.addEventListener("keydown", (event) => {
+    const current = Number(divider.getAttribute("aria-valuenow"));
+    const widths = { ArrowLeft: current - 2, ArrowRight: current + 2, Home: 30, End: 70 };
+    if (!(event.key in widths)) return;
+    event.preventDefault();
+    setSplitWidth(widths[event.key]);
+  });
+  divider.addEventListener("dblclick", () => setSplitWidth(46.8));
+
+  const zoom = $("#md-preview-zoom");
+  zoom.addEventListener("change", () => { previewEl.style.zoom = zoom.value; });
+  $("#md-preview-refresh").addEventListener("click", updatePreview);
+  const previewCard = $("#md-preview-card");
+  const fullscreen = $("#md-preview-fullscreen");
+  const outsidePreview = $$(".app-sidebar, .page-header, .md-viewbar, .md-editor-pane, .md-divider");
+  const setExpanded = (expanded) => {
+    previewCard.classList.toggle("md-expanded", expanded);
+    outsidePreview.forEach((region) => { region.inert = expanded; });
+    if (expanded) {
+      previewCard.setAttribute("role", "dialog");
+      previewCard.setAttribute("aria-modal", "true");
+      previewCard.setAttribute("aria-labelledby", "md-preview-title");
+    } else {
+      previewCard.removeAttribute("role");
+      previewCard.removeAttribute("aria-modal");
+      previewCard.removeAttribute("aria-labelledby");
+    }
+    fullscreen.setAttribute("aria-pressed", String(expanded));
+    const label = expanded ? "退出全屏预览" : "全屏预览";
+    fullscreen.setAttribute("aria-label", label);
+    fullscreen.title = label;
+  };
+  fullscreen.addEventListener("click", () => setExpanded(!previewCard.classList.contains("md-expanded")));
+  previewCard.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && previewCard.classList.contains("md-expanded")) {
+      setExpanded(false);
+      fullscreen.focus();
+    }
+  });
+
+  $("#service-info").addEventListener("click", () => {
+    showToast("本地渲染器", $("#service-status").textContent);
+  });
+  // Normalize AI markdown formulas
+  $("#md-normalize-ai").addEventListener("click", () => {
+    const next = normalizeAiMarkdownClient(sourceEl.value);
+    replaceSource(next);
+    showToast("已规范 AI 格式", "已将 \\[...\\] 与 \\(...\\) 转为标准公式并清理隐藏字符。");
+  });
+
+  // Find & Replace bar
+  const findbar = $("#md-findbar");
+  const findToggle = $("#md-toggle-find");
+  const setFindOpen = (open) => {
+    if (open && splitEl.dataset.view === "preview") setView("split");
+    findbar.hidden = !open;
+    findToggle.setAttribute("aria-expanded", String(open));
+    (open ? $("#md-find-input") : findToggle).focus();
+  };
+  findToggle.addEventListener("click", () => setFindOpen(findbar.hidden));
+  $("#md-close-find").addEventListener("click", () => setFindOpen(false));
+  findbar.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setFindOpen(false);
+  });
+  $("#md-replace-one").addEventListener("click", () => {
+    const find = $("#md-find-input").value;
+    const rep = $("#md-replace-input").value;
+    if (!find) return;
+    const idx = sourceEl.value.indexOf(find);
+    if (idx === -1) {
+      showToast("未找到", `没有找到「${find}」`, true);
+      return;
+    }
+    replaceSource(sourceEl.value.slice(0, idx) + rep + sourceEl.value.slice(idx + find.length));
+  });
+  $("#md-replace-all").addEventListener("click", () => {
+    const find = $("#md-find-input").value;
+    const rep = $("#md-replace-input").value;
+    if (!find) return;
+    const count = sourceEl.value.split(find).length - 1;
+    if (!count) {
+      showToast("未找到", `没有找到「${find}」`, true);
+      return;
+    }
+    replaceSource(sourceEl.value.split(find).join(rep));
+    showToast("替换完成", `已替换 ${count} 处内容。`);
+  });
+
+  // Import local .md / .txt
+  $("#md-import-btn").addEventListener("click", () => $("#md-import-file").click());
+  $("#md-import-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    replaceSource(await file.text(), 0, 0);
+    e.target.value = "";
+    showToast("导入成功", `已载入 ${file.name}`);
+  });
+
+  // Send to handwrite module
+  $("#md-send-handwrite").addEventListener("click", () => {
+    const content = normalizeAiMarkdownClient(sourceEl.value).trim();
+    if (!content) {
+      showToast("提示", "请先输入 Markdown 内容。", true);
+      return;
+    }
+    $("#markdown-editor").value = content;
+    updateDocumentStats();
+    saveDraftNow();
+    setActiveModule("text");
+    showToast("已发送到文本转换", "点击「开始转换」即可生成手写文稿。");
+  });
+
+  // Format toolbar insertions
+  const insertSnippet = (before, after = "", placeholder = "") => {
+    const start = sourceEl.selectionStart ?? sourceEl.value.length;
+    const end = sourceEl.selectionEnd ?? sourceEl.value.length;
+    const selected = sourceEl.value.slice(start, end) || placeholder;
+    const inserted = before + selected + after;
+    sourceEl.focus();
+    const selectionStart = start + before.length;
+    replaceSource(sourceEl.value.slice(0, start) + inserted + sourceEl.value.slice(end),
+      selectionStart, selectionStart + selected.length);
+  };
+  const formatLines = (placeholder, wrap) => {
+    const { value, selectionStart, selectionEnd } = sourceEl;
+    const start = value.slice(0, selectionStart).lastIndexOf("\n") + 1;
+    const lastSelected = selectionEnd > selectionStart ? selectionEnd - 1 : selectionEnd;
+    const nextLine = value.indexOf("\n", lastSelected);
+    const end = nextLine < 0 ? value.length : nextLine;
+    const content = value.slice(start, end) || placeholder;
+    const { before, text = content, after = "" } = wrap(content);
+    const textStart = start + before.length;
+    sourceEl.focus();
+    replaceSource(value.slice(0, start) + before + text + after + value.slice(end),
+      textStart, textStart + text.length);
+  };
+  const fmtMap = {
+    h1: () => insertSnippet("# ", "", "一级标题"),
+    h2: () => insertSnippet("## ", "", "二级标题"),
+    bold: () => insertSnippet("**", "**", "加粗文字"),
+    italic: () => insertSnippet("*", "*", "斜体文字"),
+    strike: () => insertSnippet("~~", "~~", "删除线文字"),
+    ul: () => insertSnippet("- ", "", "列表项"),
+    ol: () => insertSnippet("1. ", "", "有序列表项"),
+    table: () => insertSnippet("\n| 列一 | 列二 | 列三 |\n| --- | --- | --- |\n| 内容 1 | 内容 2 | 内容 3 |\n", "", ""),
+    math: () => insertSnippet("\n$$\n", "\n$$\n", "E = mc^2"),
+    link: () => insertSnippet("[", "](https://example.com)", "链接文字"),
+    quote: () => formatLines("引用文字", (text) => ({ before: "> ", text: text.replaceAll("\n", "\n> ") })),
+    codeblock: () => formatLines("在这里输入代码", (text) => {
+      const runs = text.match(/^\s*`{3,}/gm) || [];
+      const fence = "`".repeat(runs.reduce((length, run) => Math.max(length, run.trim().length + 1), 3));
+      return { before: fence + "\n", after: "\n" + fence };
+    }),
+  };
+  $$("[data-md-fmt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fn = fmtMap[btn.dataset.mdFmt];
+      if (fn) fn();
+    });
+  });
+
+  // Export dropdown menu
+  const closeMenu = () => {
+    exportMenu.hidden = true;
+    exportTrigger.setAttribute("aria-expanded", "false");
+  };
+  exportTrigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = exportMenu.hidden;
+    exportMenu.hidden = !opening;
+    exportTrigger.setAttribute("aria-expanded", String(opening));
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".md-export-dropdown")) closeMenu();
+  });
+  exportTrigger.closest(".md-export-dropdown").addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !exportMenu.hidden) {
+      closeMenu();
+      exportTrigger.focus();
+    }
+  });
+
+  $$("[data-md-export]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      closeMenu();
+      const fmt = btn.dataset.mdExport;
+      const content = normalizeAiMarkdownClient(sourceEl.value);
+      if (!content.trim()) {
+        showToast("提示", "请先输入或粘贴需要导出的 Markdown 内容。", true);
+        return;
+      }
+      const origLabel = exportTrigger.querySelector("span").textContent;
+      exportTrigger.disabled = true;
+      exportTrigger.querySelector("span").textContent = "正在导出…";
+      try {
+        const response = await fetch("/api/markdown/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Miaobi-Token": state.csrfToken },
+          body: JSON.stringify({ markdown: content, format: fmt, normalizeAi: false }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "文档导出失败，请重试。");
+        const savedName = await saveOutputFile(result.url, result.filename);
+        if (!savedName) return;
+        await addExportRecord({
+          name: savedName,
+          url: result.url,
+          source: "markdown",
+          pages: result.pages,
+        });
+        showToast("导出成功", `已导出 ${savedName}`);
+      } catch (err) {
+        showToast("导出失败", err.message || "文档导出失败，请重试。", true);
+      } finally {
+        exportTrigger.disabled = false;
+        exportTrigger.querySelector("span").textContent = origLabel;
+      }
+    });
+  });
+}

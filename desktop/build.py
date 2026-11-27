@@ -9,9 +9,10 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
-app_output = Path.home() / 'Library' / 'Caches' / 'Miaobi' / 'app-output'
+app_name = os.environ.get('MIAOBI_APP_NAME', 'Miaobi')
+app_output = Path(os.environ.get('MIAOBI_DISTPATH', str(root / 'dist')))
 args = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--windowed',
-        '--name', '妙笔工坊', '--distpath', str(app_output), '--paths', 'src',
+        '--name', app_name, '--distpath', str(app_output), '--paths', 'src',
         *(['--icon', 'desktop/miaobi.ico'] if sys.platform == 'win32' else
           ['--icon', 'desktop/miaobi.icns'] if sys.platform == 'darwin' else []),
         '--collect-all', 'webview', '--collect-all', 'pillow_heif',
@@ -27,13 +28,12 @@ args = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--window
         '--add-data', 'font/OFL-Caveat.txt:font',
         '--add-data', 'font/OFL-Kalam.txt:font',
         '--add-data', 'font_library/personal_v6:font_library/personal_v6',
-        '--add-data', 'configs/font3_local_test.json:configs',
         '--add-data', 'configs/personal_v6_test.json:configs', '--add-data', 'examples:examples',
         '--exclude-module', 'torch', '--exclude-module', 'tensorflow',
         'desktop/launcher.py']
 subprocess.run(args, check=True)
 if sys.platform == 'darwin':
-    bundle = app_output / '妙笔工坊.app'
+    bundle = app_output / f'{app_name}.app'
     resources = bundle / 'Contents' / 'Resources'
     shutil.copy2(root / 'desktop' / 'miaobi.icns', resources / 'miaobi-final.icns')
     plist_path = bundle / 'Contents' / 'Info.plist'
